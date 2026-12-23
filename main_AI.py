@@ -11503,13 +11503,11 @@ class MainWindow(QMainWindow):
         gsk_menu.addAction(view_gsk_action)
         
         # Расписание (если есть система)
-        schedule_action = QAction("📅 Расписание (PDF)", self)
-        schedule_action.triggered.connect(self.export_schedule_to_pdf)
-        view_menu.addAction(schedule_action)
+        schedule_pdf_action = QAction("📅 Расписание PDF", self)
+        schedule_pdf_action.triggered.connect(self.open_schedule_pdf_dialog)
+        view_menu.addAction(schedule_pdf_action)
         
         view_menu.addSeparator()
-
-
         
         # ===== НОВОЕ МЕНЮ РЕЗУЛЬТАТЫ =====
         results_view_menu = view_menu.addMenu("📊 Результаты")
@@ -35821,6 +35819,16 @@ class MainWindow(QMainWindow):
         nums = re.findall(r"\d+", s)
         return int(nums[-1]) if nums else 0
 
+    def open_schedule_pdf_dialog(self):
+        """Открывает диалог ручного заполнения расписания."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка",
+                                "Сначала выберите соревнование")
+            return
+
+        dlg = SchedulePDFDialog(self, self.current_title_id)
+        dlg.exec_()
+
 class ClearDeletedDialog(QDialog):
     """
     Диалог очистки архива удалённых игроков.
@@ -37562,51 +37570,6 @@ class GskManagementDialog(QDialog):
             empty.setFlags(empty.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(r, 4, empty)
 
-    # def refresh_table(self):
-    #     self.table.setRowCount(0)
-    #     row = 0
-
-        # # Главный судья — «Фамилия И.О./Город»
-        # if self.main_referee:
-        #     self.table.insertRow(row)
-        #     fio_city = self.main_referee['family']
-        #     kat_ref = self.main_referee['category']
-        #     if self.main_referee['city']:
-        #         fio_city += f"/{self.main_referee['city']}"
-        #     self._set_table_row(row, fio_city, kat_ref, "Гл. судья", readonly=True)
-        #     row += 1
-
-        # # Главный секретарь — то же
-        # if self.main_secretary:
-        #     self.table.insertRow(row)
-        #     fio_city = self.main_secretary['family']
-        #     kat_sec = self.main_referee['category']
-        #     if self.main_secretary['city']:
-        #         fio_city += f"/{self.main_secretary['city']}"
-        #     self._set_table_row(row, fio_city, kat_sec, "Гл. секретарь", readonly=True)
-        #     row += 1
-
-        # # Остальные члены ГСК
-        # for item in self.members_data:
-        #     self.table.insertRow(row)
-        #     fio_city = item['family']
-        #     if item['city']:
-        #         fio_city += f"/{item['city']}"
-        #     self._set_table_row(
-        #         row, fio_city,
-        #         item['category'] or "—",
-        #         item['position']
-        #     )
-        #     self.table.item(row, 0).setData(Qt.UserRole, item['id'])
-        #     row += 1
-
-        # # Кнопка удаления для редактируемых строк
-        # for r in range(2, self.table.rowCount()):
-        #     del_btn = QPushButton("🗑️")
-        #     del_btn.setStyleSheet("background-color: #f44336; color: white;")
-        #     del_btn.clicked.connect(lambda checked, row=r: self.delete_member(row))
-        #     self.table.setCellWidget(r, 3, del_btn)
-
     def _set_table_row(self, row, family, category, position, readonly=False):
         self.table.setItem(row, 0, QTableWidgetItem(str(row + 1)))
         self.table.setItem(row, 1, QTableWidgetItem(family))
@@ -37713,23 +37676,6 @@ class RatingLoaderThread(QThread):
         self.total_files = total_files
         self._is_running = True
 
-    # @staticmethod
-    # def _check_ratings_current():
-    #     """
-    #     Проверяет, загружен ли рейтинг за текущий месяц.
-    #     Признак — существование Title с r_date == 'yyyy_MM' текущего месяца.
-    #     Возвращает: (ratings_current: bool, current_month: str)
-    #     """
-    #     try:
-    #         current_month = QDate.currentDate().toString("yyyy_MM")
-    #         existing = Title.select().where(
-    #             Title.r_date == current_month
-    #         ).first()
-    #         return (existing is not None), current_month
-    #     except Exception as e:
-    #         print(f"_check_ratings_current: {e}")
-    #         return False, QDate.currentDate().toString("yyyy_MM")
-    
     def stop(self):
         self._is_running = False
     
@@ -39135,6 +39081,571 @@ class DbEditDialog(QDialog):
     # ------------------------------------------------------------------
     def _after_load(self):
         self.apply_filters()
+
+class SchedulePDFDialog(QDialog):
+    """Ручное заполнение расписания соревнования и генерация PDF.
+
+    Даты берутся из Title.data_start .. Title.data_end.
+    Каждая строка — временной слот (начало–конец) + текст.
+    """
+
+    def __init__(self, parent, title_id):
+        super().__init__(parent)
+        self.parent = parent
+        self.title_id = title_id
+
+        self.setWindowTitle("Расписание соревнования — PDF")
+        self.setMinimumSize(900, 600)
+        self.setModal(True)
+
+        # ─── Данные соревнования ───
+        self.title = Title.get_by_id(self.title_id)
+        self.comp_name = self.title.name or ""
+        self.sredi = self.title.sredi or ""
+        self.vozrast = self.title.vozrast or ""
+        self.referee = self.title.referee or ""
+        self.kat_ref = self.title.kat_ref or ""
+
+        # ─── Даты ───
+        self.start_date = self.title.data_start
+        self.end_date = self.title.data_end or self.start_date
+        self.days = []
+        cur = self.start_date
+        while cur <= self.end_date:
+            self.days.append(cur)
+            cur += timedelta(days=1)
+
+        # ─── Строки расписания: {day_idx: [{start: QTime, end: QTime, text: str}, …]} ───
+        self.rows_by_day = {i: [] for i in range(len(self.days))}
+
+        self._build_ui()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+
+        # ─── Заголовок ───
+        hdr = QLabel(
+            f"<b>{self.comp_name}</b><br>"
+            f"среди {self.sredi} {self.vozrast}"
+        )
+        hdr.setAlignment(Qt.AlignCenter)
+        hdr.setStyleSheet("font-size: 12px; padding: 6px;")
+        layout.addWidget(hdr)
+
+        # ─── Вкладки по дням ───
+        self.tabs = QTabWidget()
+
+        wd_names = ["понедельник", "вторник", "среда", "четверг",
+                    "пятница", "суббота", "воскресенье"]
+
+        for idx, d in enumerate(self.days):
+            day_widget = QWidget()
+            day_layout = QVBoxLayout(day_widget)
+
+            # Таблица строк дня
+            table = QTableWidget()
+            table.setColumnCount(3)
+            table.setHorizontalHeaderLabels(
+                ["Начало", "Окончание", "Мероприятие"]
+            )
+            table.horizontalHeader().setSectionResizeMode(
+                2, QHeaderView.Stretch
+            )
+            table.setSelectionBehavior(QTableWidget.SelectRows)
+            table.verticalHeader().setDefaultSectionSize(28)
+
+            day_layout.addWidget(table, 1)
+
+            # Кнопки
+            btn_row = QHBoxLayout()
+            add_btn = QPushButton("➕ Добавить строку")
+            add_btn.clicked.connect(
+                lambda checked, i=idx, t=table: self._add_row(i, t)
+            )
+            del_btn = QPushButton("🗑️ Удалить строку")
+            del_btn.clicked.connect(
+                lambda checked, i=idx, t=table: self._del_row(i, t)
+            )
+            btn_row.addWidget(add_btn)
+            btn_row.addWidget(del_btn)
+            btn_row.addStretch()
+            day_layout.addLayout(btn_row)
+
+            label = f"{d.strftime('%d.%m.%Y')} ({wd_names[d.weekday()]})"
+            self.tabs.addTab(day_widget, label)
+
+            # Сохраняем ссылку на таблицу для дня
+            setattr(self, f"_table_day_{idx}", table)
+
+        layout.addWidget(self.tabs, 1)
+
+        # ─── Нижние кнопки ───
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+
+        load_xlsx_btn = QPushButton("📂 Загрузить Excel")
+        load_xlsx_btn.setToolTip("Загрузить ранее сохранённое расписание из .xlsx")
+        load_xlsx_btn.clicked.connect(self.load_from_excel)
+        btn_layout.addWidget(load_xlsx_btn)
+
+        save_xlsx_btn = QPushButton("💾 Excel")
+        save_xlsx_btn.setStyleSheet(
+            "background:#2196F3; color:white; padding:8px 16px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        save_xlsx_btn.setToolTip("Сохранить расписание в .xlsx")
+        save_xlsx_btn.clicked.connect(self.save_to_excel)
+        btn_layout.addWidget(save_xlsx_btn)
+
+        save_btn = QPushButton("💾 Создать PDF")
+        save_btn.setStyleSheet(
+            "background:#4CAF50; color:white; padding:8px 16px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        save_btn.clicked.connect(self.generate_pdf)
+        btn_layout.addWidget(save_btn)
+
+        cancel_btn = QPushButton("❌ Отмена")
+        cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(cancel_btn)
+
+        layout.addLayout(btn_layout)
+
+    def load_from_excel(self):
+        """Загружает расписание из .xlsx и заполняет форму."""
+        try:
+            import pandas as pd
+            from PyQt5.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Загрузить расписание из Excel", "",
+                "Excel (*.xlsx *.xls)"
+            )
+            if not path:
+                return
+
+            df = pd.read_excel(path, dtype=str)
+
+            # ─── Определяем колонки (по заголовкам или по позиции) ───
+            def _find_col(df, *keys):
+                for c in df.columns:
+                    cl = str(c).lower().strip()
+                    for k in keys:
+                        if k.lower() in cl:
+                            return c
+                return None
+
+            date_col  = _find_col(df, "дата", "date")
+            start_col = _find_col(df, "начало", "start")
+            end_col   = _find_col(df, "окончание", "end", "конец")
+            text_col  = _find_col(df, "мероприят", "text", "событие")
+
+            # ─── Fallback по позиции ───
+            cols = list(df.columns)
+            if date_col is None and len(cols) > 0:
+                date_col = cols[0]
+            if start_col is None and len(cols) > 1:
+                start_col = cols[1]
+            if end_col is None and len(cols) > 2:
+                end_col = cols[2]
+            if text_col is None and len(cols) > 3:
+                text_col = cols[3]
+
+            if not date_col or not text_col:
+                QMessageBox.warning(
+                    self, "Ошибка",
+                    "В файле не найдены колонки «Дата» и/или «Мероприятие».\n"
+                    "Ожидаемые колонки: Дата, Начало, Окончание, Мероприятие."
+                )
+                return
+
+            # ─── Очищаем текущие строки ───
+            for idx in range(len(self.days)):
+                table = getattr(self, f"_table_day_{idx}", None)
+                if table:
+                    table.setRowCount(0)
+            self.rows_by_day = {i: [] for i in range(len(self.days))}
+
+            # ─── Дата → индекс дня ───
+            date_to_idx = {}
+            for i, d in enumerate(self.days):
+                date_to_idx[d] = i
+
+            def _parse_date(s):
+                s = str(s).strip()
+                if not s or s.lower() == "nan":
+                    return None
+                for fmt in ("%d.%m.%Y", "%d.%m.%y", "%Y-%m-%d",
+                            "%d/%m/%Y", "%d-%m-%Y"):
+                    try:
+                        from datetime import datetime as _dt
+                        return _dt.strptime(s, fmt).date()
+                    except ValueError:
+                        continue
+                return None
+
+            def _parse_time(s, default=QTime(9, 0)):
+                s = str(s).strip()
+                if not s or s.lower() == "nan":
+                    return default
+                for fmt in ("%H:%M", "%H.%M", "%H:%M:%S"):
+                    try:
+                        from datetime import datetime as _dt
+                        t = _dt.strptime(s, fmt).time()
+                        return QTime(t.hour, t.minute)
+                    except ValueError:
+                        continue
+                return default
+
+            added = 0
+            skipped_dates = []
+            for _, row in df.iterrows():
+                d_raw = row.get(date_col, "")
+                text_raw = str(row.get(text_col, "")).strip()
+                if not text_raw or text_raw.lower() == "nan":
+                    continue
+
+                d = _parse_date(d_raw)
+                if d is None:
+                    continue
+                idx = date_to_idx.get(d)
+                if idx is None:
+                    skipped_dates.append(str(d_raw))
+                    continue
+
+                st = _parse_time(row.get(start_col, ""), QTime(9, 0))
+                en = _parse_time(row.get(end_col, ""), QTime(10, 0))
+
+                # ─── Вставляем в таблицу ───
+                table = getattr(self, f"_table_day_{idx}", None)
+                if not table:
+                    continue
+                row_n = table.rowCount()
+                table.insertRow(row_n)
+
+                start_edit = QTimeEdit()
+                start_edit.setDisplayFormat("HH:mm")
+                start_edit.setTime(st)
+                table.setCellWidget(row_n, 0, start_edit)
+
+                end_edit = QTimeEdit()
+                end_edit.setDisplayFormat("HH:mm")
+                end_edit.setTime(en)
+                table.setCellWidget(row_n, 1, end_edit)
+
+                table.setItem(row_n, 2, QTableWidgetItem(text_raw))
+                added += 1
+
+            # ─── Синхронизируем rows_by_day ───
+            self._collect_rows()
+
+            msg = f"Загружено строк: {added}"
+            if skipped_dates:
+                uniq = sorted(set(skipped_dates))
+                msg += f"\nПропущено (даты вне периода соревнования): {', '.join(uniq[:5])}"
+                if len(uniq) > 5:
+                    msg += f" … и ещё {len(uniq) - 5}"
+            QMessageBox.information(self, "Загрузка", msg)
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                 f"Не удалось загрузить Excel: {e}")
+
+    def save_to_excel(self):
+        """Сохраняет расписание в .xlsx (без БД)."""
+        self._collect_rows()
+
+        if not any(self.rows_by_day.values()):
+            QMessageBox.warning(self, "Ошибка", "Расписание пустое")
+            return
+
+        try:
+            import pandas as pd
+            from PyQt5.QtWidgets import QFileDialog
+
+            # ─── Собираем плоский список ───
+            data = []
+            for idx, d in enumerate(self.days):
+                for r in self.rows_by_day.get(idx, []):
+                    data.append({
+                        "Дата":       d.strftime("%d.%m.%Y"),
+                        "Начало":     r["start"].toString("HH:mm"),
+                        "Окончание":  r["end"].toString("HH:mm"),
+                        "Мероприятие": r["text"],
+                    })
+
+            # ─── Имя файла по умолчанию ───
+            default_name = "schedule.xlsx"
+            try:
+                short = (self.title.short_name_comp
+                         or self.title.name or "schedule")
+                import re
+                clean = re.sub(r'[\\/*?:"<>|]', "", str(short))[:50]
+                default_name = f"{clean}_schedule.xlsx"
+            except Exception:
+                pass
+
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Сохранить расписание в Excel",
+                default_name,
+                "Excel (*.xlsx)"
+            )
+            if not path:
+                return
+            if not path.lower().endswith(".xlsx"):
+                path += ".xlsx"
+
+            df = pd.DataFrame(data)
+            # колонки в нужном порядке
+            df = df[["Дата", "Начало", "Окончание", "Мероприятие"]]
+
+            with pd.ExcelWriter(path, engine="openpyxl") as writer:
+                df.to_excel(writer, index=False, sheet_name="Расписание")
+                # ─── Ширины колонок ───
+                ws = writer.sheets["Расписание"]
+                ws.column_dimensions["A"].width = 14   # Дата
+                ws.column_dimensions["B"].width = 10   # Начало
+                ws.column_dimensions["C"].width = 12   # Окончание
+                ws.column_dimensions["D"].width = 60   # Мероприятие
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Расписание сохранено:\n{path}"
+            )
+
+            reply = QMessageBox.question(
+                self, "Открыть файл", "Открыть созданный xlsx?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if sys.platform == 'win32':
+                    os.startfile(path)
+                else:
+                    os.system(f'open "{path}"')
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                 f"Не удалось сохранить Excel: {e}")
+    # ------------------------------------------------------------------ Строки
+    def _add_row(self, day_idx, table):
+        """Добавляет строку в таблицу дня."""
+        row = table.rowCount()
+        table.insertRow(row)
+
+        # Начало
+        start_edit = QTimeEdit()
+        start_edit.setDisplayFormat("HH:mm")
+        start_edit.setTime(QTime(9, 0))
+        table.setCellWidget(row, 0, start_edit)
+
+        # Окончание
+        end_edit = QTimeEdit()
+        end_edit.setDisplayFormat("HH:mm")
+        end_edit.setTime(QTime(10, 0))
+        table.setCellWidget(row, 1, end_edit)
+
+        # Текст
+        text_item = QTableWidgetItem("")
+        table.setItem(row, 2, text_item)
+
+    def _del_row(self, day_idx, table):
+        """Удаляет выбранную строку."""
+        selected = table.selectedItems()
+        if not selected:
+            QMessageBox.warning(self, "Ошибка", "Выберите строку")
+            return
+        table.removeRow(selected[0].row())
+    # ------------------------------------------------------------------ Сбор данных
+    def _collect_rows(self):
+        """Собирает данные из всех таблиц в self.rows_by_day."""
+        for idx in range(len(self.days)):
+            table = getattr(self, f"_table_day_{idx}", None)
+            if not table:
+                continue
+
+            rows = []
+            for row in range(table.rowCount()):
+                start_widget = table.cellWidget(row, 0)
+                end_widget = table.cellWidget(row, 1)
+                text_item = table.item(row, 2)
+
+                start_t = (start_widget.time()
+                           if isinstance(start_widget, QTimeEdit)
+                           else QTime(9, 0))
+                end_t = (end_widget.time()
+                         if isinstance(end_widget, QTimeEdit)
+                         else QTime(10, 0))
+                text = text_item.text().strip() if text_item else ""
+
+                if not text:
+                    continue
+
+                rows.append({
+                    "start": start_t,
+                    "end":   end_t,
+                    "text":  text,
+                })
+
+            # Сортируем по времени начала
+            rows.sort(key=lambda r: r["start"])
+            self.rows_by_day[idx] = rows
+    # ------------------------------------------------------------------ PDF
+    def generate_pdf(self):
+        self._collect_rows()
+
+        try:
+            from reportlab.platypus import (
+                SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+            )
+            from reportlab.lib.styles import ParagraphStyle
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.units import mm
+            from reportlab.lib import colors
+            from reportlab.lib.enums import TA_CENTER, TA_LEFT
+            from xml.sax.saxutils import escape
+            import os, re
+
+            pdf_dir = "table_pdf"
+            if not os.path.exists(pdf_dir):
+                os.makedirs(pdf_dir)
+
+            short = self.title.short_name_comp or self.title.name
+            clean = re.sub(r'[\\/*?:"<>|]', "", str(short))[:50]
+            filename = os.path.join(pdf_dir, f"{clean}_schedule.pdf")
+
+            doc = SimpleDocTemplate(
+                filename, pagesize=A4,
+                topMargin=15*mm, bottomMargin=15*mm,
+                leftMargin=15*mm, rightMargin=15*mm,
+            )
+
+            # ─── Стили ───
+            style_title = ParagraphStyle(
+                "T", fontName="DejaVuSerif-Bold",
+                fontSize=13, leading=14,
+                alignment=TA_CENTER, spaceAfter=10,
+                textColor=colors.black,
+            )
+            style_subtitle = ParagraphStyle(
+                "S", fontName="DejaVuSerif-Bold",
+                fontSize=11, leading=13,
+                alignment=TA_CENTER, spaceAfter=12,
+            )
+            style_day = ParagraphStyle(
+                "D", fontName="DejaVuSerif-Bold",
+                fontSize=12, leading=13,
+                alignment=TA_CENTER, spaceBefore=10, spaceAfter=4,
+            )
+            style_row = ParagraphStyle(
+                "R", fontName="DejaVuSerif",
+                fontSize=10, leading=12,
+                alignment=TA_LEFT,
+            )
+            style_time = ParagraphStyle(
+                "TM", fontName="DejaVuSerif",
+                fontSize=10, leading=12,
+                alignment=TA_LEFT,
+            )
+
+            wd_names = ["понедельник", "вторник", "среда", "четверг",
+                        "пятница", "суббота", "воскресенье"]
+
+            elements = []
+
+            # ─── Заголовок ───
+            comp_upper = self.comp_name.upper()
+            elements.append(Paragraph(
+                f"{comp_upper}",
+                style_title))
+            elements.append(Paragraph(
+                f"СРЕДИ {self.sredi.upper()} {self.vozrast.upper()}",
+                style_title))
+            # if self.title.vid_turnira:
+            #     elements.append(Paragraph(
+            #         f"«{escape(self.title.vid_turnira.upper())}»",
+            #         style_title))
+            elements.append(Spacer(1, 6*mm))
+            elements.append(Paragraph("ПРЕДВАРИТЕЛЬНОЕ РАСПИСАНИЕ", style_subtitle))
+
+            # ─── Дни ───
+            for idx, d in enumerate(self.days):
+                rows = self.rows_by_day.get(idx, [])
+                if not rows:
+                    continue
+
+                months_rus = {
+                    1: "января", 2: "февраля", 3: "марта", 4: "апреля",
+                    5: "мая", 6: "июня", 7: "июля", 8: "августа",
+                    9: "сентября", 10: "октября", 11: "ноября", 12: "декабря",
+                }
+                day_label = f"{d.day} {months_rus[d.month]} ({wd_names[d.weekday()]})"
+                elements.append(Paragraph(day_label, style_day))
+
+                for r in rows:
+                    start_str = r["start"].toString("HH:mm")
+                    end_str   = r["end"].toString("HH:mm")
+                    if start_str == end_str:
+                        time_str = start_str
+                    else:
+                        time_str = f"{start_str} – {end_str}"
+
+                    # Таблица: [время] [текст]
+                    tdata = [[
+                        Paragraph(escape(time_str), style_time),
+                        Paragraph(escape(r["text"]), style_row),
+                    ]]
+                    t = Table(tdata, colWidths=[35*mm, 145*mm])
+                    t.setStyle(TableStyle([
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 1),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                    ]))
+                    elements.append(t)
+
+            # ─── Подпись ───
+            elements.append(Spacer(1, 12*mm))
+            sign_row = [[
+                Paragraph("Главный судья: " f"{self.kat_ref}", style_row),
+                Paragraph(f"{self.referee}",style_row),
+            ]]
+            t_sign = Table(sign_row, colWidths=[50*mm, 130*mm])
+            t_sign.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ]))
+            elements.append(t_sign)
+
+            doc.build(elements)
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Расписание сохранено:\n{filename}"
+            )
+
+            reply = QMessageBox.question(
+                self, "Открыть файл", "Открыть созданный PDF?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if sys.platform == 'win32':
+                    os.startfile(filename)
+                else:
+                    os.system(f'open "{filename}"')
+
+            self.accept()
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                 f"Не удалось создать PDF: {e}")
 
 
 def main():
