@@ -133,8 +133,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2000, self.check_old_backups_on_startup)
 
         self.setWindowTitle("Панель управления соревнованиями")
-        self.setGeometry(100, 100, 1500, 780)
-        self.setMinimumSize(1200, 600)
+        self.setGeometry(100, 100, 1500, 800)
+        self.setMinimumSize(1200, 650)
         
         # Подключение к БД
         self.db = connect_db()
@@ -199,7 +199,7 @@ class MainWindow(QMainWindow):
         self.current_stage = None  # Текущий выбранный этап
         self.current_group_filter = None  # Фильтр по группе
         self.current_tour_filter = None  # Фильтр по туру
-        self.current_status_filter = "all"  # all, played, unplayed
+        self.current_status_filter = "all"  # all, played, unplayedА
 
         # Для редактирования участников
         self.editing_player_id = None
@@ -14501,7 +14501,6 @@ class MainWindow(QMainWindow):
             regions = Region.select().order_by(Region.region)
             for region in regions:
                 self.region_combo.addItem(region.region, region.id)
-            print(f"Загружено {regions.count()} регионов")  # Отладка
         except Exception as e:
             print(f"Ошибка загрузки регионов: {e}")
 
@@ -30650,31 +30649,6 @@ class MainWindow(QMainWindow):
         if self.stage_for_runner_combo.count() > 0:
             self.stage_for_runner_combo.setCurrentIndex(0)
             self.sync_runner_stage_to_schedule(self.stage_for_runner_combo.currentText())
-
-    # def update_schedule_stages(self):
-    #     """Обновление списка этапов для расписания с учётом пола"""
-    #     self.schedule_stage_combo.blockSignals(True)
-    #     self.schedule_stage_combo.clear()
-        
-    #     if not self.current_title_id:
-    #         self.schedule_stage_combo.blockSignals(False)
-    #         return
-        
-    #     sex = self.current_sex if self.current_sex else "man"
-    #     stages = System.select().where(
-    #         (System.title_id == self.current_title_id) &
-    #         (System.sex == sex)
-    #     ).order_by(System.id)
-        
-    #     for stage in stages:
-    #         self.schedule_stage_combo.addItem(stage.stage)
-        
-    #     self.schedule_stage_combo.blockSignals(False)
-        
-    #     if self.schedule_stage_combo.count() > 0:
-    #         self.schedule_stage_combo.setCurrentIndex(0)
-    #         self.sync_schedule_stage_to_runner(self.schedule_stage_combo.currentText())
-    #         self.on_schedule_stage_changed()
 
     def on_runner_stage_changed(self, stage_name):
         """Обработчик изменения этапа для бегунков"""
