@@ -16503,6 +16503,7 @@ class MainWindow(QMainWindow):
             for system in systems:
                 total_players = Player.select().where(
                     (Player.title_id == self.current_title_id) &
+                    (Player.player != 'X') &
                     (Player.sex == sex)).count()
                 if total_players == 0:
                     temp_games_list.append(0)
@@ -26826,6 +26827,76 @@ class MainWindow(QMainWindow):
             # Для большего количества участников возвращаем последний вариант
             return tr[-1]
 
+# ======= для смены последнего тура ==
+    def _reorder_tours_for_exit(self, tours, mesta_exit):
+        """Переставляет туры круговой сетки так, чтобы ПОСЛЕДНИЙ тур
+        содержал встречу (mesta_exit, mesta_exit + 1).
+
+        tours      : список туров из tours_list(n) — [[match, match, …], …]
+        mesta_exit : сколько мест выходит в следующий этап (1, 2, …)
+
+        Возвращает: новый список туров (тот же набор матчей, другой порядок).
+        """
+        if not tours or mesta_exit is None or mesta_exit < 1:
+            return tours
+
+        target_a, target_b = mesta_exit, mesta_exit + 1
+        target = f"{target_a}-{target_b}"
+        target_alt = f"{target_b}-{target_a}"
+
+        # ─── Ищем, в каком туре эта встреча ───
+        found_idx = None
+        for idx, tour in enumerate(tours):
+            for m in tour:
+                if m == target or m == target_alt:
+                    found_idx = idx
+                    break
+            if found_idx is not None:
+                break
+
+        if found_idx is None:
+            print(f"_reorder_tours_for_exit: встреча {target} не найдена "
+                f"(туров={len(tours)}, mesta_exit={mesta_exit})")
+            return tours
+
+        # ─── Если уже последний — ничего не делаем ───
+        if found_idx == len(tours) - 1:
+            return tours
+
+        # ─── Меняем туры местами ───
+        last_idx = len(tours) - 1
+        tours_new = list(tours)
+        tours_new[found_idx], tours_new[last_idx] = tours_new[last_idx], tours_new[found_idx]
+        return tours_new
+
+
+    def _ask_reorder_tours_for_exit(self, mesta_exit):
+        """Спрашивает пользователя: менять ли порядок туров?
+
+        Возвращает: True — переставить, False — оставить.
+        """
+        if not mesta_exit or mesta_exit < 1:
+            return False
+
+        target_a = mesta_exit
+        target_b = mesta_exit + 1
+
+        reply = QMessageBox.question(
+            self,
+            "Порядок туров",
+            f"В 1-й финал выходит {mesta_exit} "
+            f"{'человек' if mesta_exit in (2, 3, 4) else 'мест'}.\n\n"
+            f"Переставить туры квалификации так, чтобы "
+            f"последним туром была встреча {target_a}–{target_b}?\n\n"
+            f"• Да — переставить (последний тур = {target_a}–{target_b})\n"
+            f"• Нет — оставить стандартный порядок",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+
+
+# ===========================
     def fill_results_after_drawing(self):
         """Заполнение таблицы Result после жеребьевки квалификации"""
         if not self.current_title_id:
@@ -26897,6 +26968,39 @@ class MainWindow(QMainWindow):
                 
                 # Получаем туры для этого количества игроков
                 tours = self.tours_list(players_count)
+                # ====== проба смена туров =========
+                # ─── NEW: спросить и переставить туры ───
+                # Срабатывает ТОЛЬКО для квалификации, из которой
+                # выходят в 1-й финал (а не в полуфиналы).
+                try:
+                    if system and "квалификация" in (system.stage or "").lower():
+                        # ─── Определяем, есть ли 1-й финал, выходящий из квалификации ───
+                        first_final = System.get_or_none(
+                            (System.title_id == self.current_title_id) &
+                            (System.sex == self.current_sex) &
+                            (System.stage == "1-й финал") &
+                            (System.stage_exit == system.stage)
+                        )
+
+                        if first_final:
+                            # сколько мест выходит в 1-й финал
+                            mesta_exit = int(first_final.mesta_exit or 0)
+
+                            if mesta_exit and mesta_exit < players_count:
+                                # Спрашиваем один раз на первую группу
+                                if not getattr(self, '_tours_reorder_asked', False):
+                                    self._tours_reorder_asked = True
+                                    if self._ask_reorder_tours_for_exit(mesta_exit):
+                                        self._reorder_for_next_stage = (mesta_exit, True)
+                                    else:
+                                        self._reorder_for_next_stage = (mesta_exit, False)
+                                # Применяем ко всем группам
+                                m, need = getattr(self, '_reorder_for_next_stage', (mesta_exit, False))
+                                if need:
+                                    tours = self._reorder_tours_for_exit(tours, m)
+                except Exception as _e:
+                    print(f"fill_results_after_drawing: reorder: {_e}")
+                # ==============
                 
                 if tours and len(tours) > 0:
                     round = 0
