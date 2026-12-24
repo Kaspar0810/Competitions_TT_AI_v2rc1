@@ -11367,6 +11367,10 @@ class MainWindow(QMainWindow):
 
         edit_menu.addSeparator()
 
+        cleanup_pdf_action = QAction("🗑️ Очистка table_pdf", self)
+        cleanup_pdf_action.triggered.connect(self.open_cleanup_pdf_dialog)
+        edit_menu.addAction(cleanup_pdf_action)
+
         clear_deleted_action = QAction("🗑️ Очистить удалённых игроков", self)
         clear_deleted_action.triggered.connect(self.open_clear_deleted_dialog)
         edit_menu.addAction(clear_deleted_action)
@@ -35803,6 +35807,11 @@ class MainWindow(QMainWindow):
         dlg = SchedulePDFDialog(self, self.current_title_id)
         dlg.exec_()
 
+    def open_cleanup_pdf_dialog(self):
+        """Открывает диалог очистки папки table_pdf."""
+        dlg = CleanupPdfDialog(self, self.current_title_id)
+        dlg.exec_()
+
 class ClearDeletedDialog(QDialog):
     """
     Диалог очистки архива удалённых игроков.
@@ -39621,6 +39630,239 @@ class SchedulePDFDialog(QDialog):
             QMessageBox.critical(self, "Ошибка",
                                  f"Не удалось создать PDF: {e}")
 
+class CleanupPdfDialog(QDialog):
+    """Диалог очистки папки table_pdf: выбор файлов для удаления.
+
+    Фильтр по соревнованию — по short_name_comp (префикс имени файла).
+    """
+
+    def __init__(self, parent, title_id=None):
+        super().__init__(parent)
+        self.parent = parent
+        self.title_id = title_id
+        self.pdf_dir = "table_pdf"
+
+        self.setWindowTitle("Очистка папки table_pdf")
+        self.setMinimumSize(900, 600)
+        self.setModal(True)
+
+        self._build_ui()
+        self._load_files()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+
+        # ─── Фильтр по соревнованию ───
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel("Соревнование:"))
+
+        self.comp_combo = QComboBox()
+        self.comp_combo.setMinimumWidth(300)
+        self.comp_combo.addItem("— все файлы —", None)
+        try:
+            for t in Title.select().order_by(Title.data_start.desc()):
+                short = t.short_name_comp or t.name or ""
+                if not short:
+                    continue
+                self.comp_combo.addItem(
+                    f"{short} — {t.name or ''}"[:80],
+                    short,
+                )
+        except Exception as e:
+            print(f"CleanupPdfDialog: titles: {e}")
+        self.comp_combo.currentIndexChanged.connect(self._load_files)
+        filter_row.addWidget(self.comp_combo)
+
+        filter_row.addStretch()
+
+        # Информация
+        self.info_label = QLabel("")
+        self.info_label.setStyleSheet("color:#666; font-size:11px;")
+        filter_row.addWidget(self.info_label)
+
+        layout.addLayout(filter_row)
+
+        # ─── Таблица файлов ───
+        self.table = QTableWidget()
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(
+            ["☑", "Файл", "Размер", "Дата изменения"]
+        )
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 30)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.table, 1)
+
+        # ─── Кнопки ───
+        btn_row = QHBoxLayout()
+
+        self.sel_all_btn = QPushButton("☑ Выделить всё")
+        self.sel_all_btn.clicked.connect(self._select_all)
+        btn_row.addWidget(self.sel_all_btn)
+
+        self.unsel_all_btn = QPushButton("☐ Снять выделение")
+        self.unsel_all_btn.clicked.connect(self._deselect_all)
+        btn_row.addWidget(self.unsel_all_btn)
+
+        btn_row.addStretch()
+
+        self.del_btn = QPushButton("🗑️ Удалить выбранные")
+        self.del_btn.setStyleSheet(
+            "background:#f44336; color:white; padding:8px 16px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        self.del_btn.clicked.connect(self._delete_selected)
+        btn_row.addWidget(self.del_btn)
+
+        close_btn = QPushButton("Закрыть")
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+
+        layout.addLayout(btn_row)
+
+    # ------------------------------------------------------------------ Загрузка
+    def _load_files(self):
+        """Перечитывает содержимое table_pdf и заполняет таблицу."""
+        self.table.setRowCount(0)
+
+        if not os.path.isdir(self.pdf_dir):
+            self.info_label.setText("Папка table_pdf не найдена")
+            return
+
+        prefix = self.comp_combo.currentData()  # short_name_comp или None
+
+        files = []
+        try:
+            for fname in os.listdir(self.pdf_dir):
+                full = os.path.join(self.pdf_dir, fname)
+                if not os.path.isfile(full):
+                    continue
+                if not fname.lower().endswith(".pdf"):
+                    continue
+
+                # ─── Фильтр по соревнованию ───
+                if prefix:
+                    # файлы начинаются с clean_name (short_name_comp)
+                    import re
+                    clean_prefix = re.sub(
+                        r'[\\/*?:"<>|]', "", str(prefix)
+                    )[:50]
+                    if not fname.startswith(clean_prefix):
+                        continue
+
+                try:
+                    st = os.stat(full)
+                    size_kb = st.st_size / 1024
+                    mtime = datetime.fromtimestamp(st.st_mtime)
+                except Exception:
+                    size_kb = 0
+                    mtime = None
+
+                files.append({
+                    "name": fname,
+                    "path": full,
+                    "size_kb": size_kb,
+                    "mtime": mtime,
+                })
+        except Exception as e:
+            print(f"_load_files: {e}")
+
+        # Сортировка — по дате изменения (свежие сверху)
+        files.sort(
+            key=lambda f: f["mtime"] or datetime.min,
+            reverse=True
+        )
+
+        self.table.setRowCount(len(files))
+        for row, f in enumerate(files):
+            # Чекбокс
+            cb_item = QTableWidgetItem("")
+            cb_item.setFlags(
+                Qt.ItemIsUserCheckable | Qt.ItemIsEnabled
+            )
+            cb_item.setCheckState(Qt.Unchecked)
+            self.table.setItem(row, 0, cb_item)
+
+            # Имя
+            self.table.setItem(row, 1, QTableWidgetItem(f["name"]))
+
+            # Размер
+            size_str = f"{f['size_kb']:.1f} КБ"
+            self.table.setItem(row, 2, QTableWidgetItem(size_str))
+
+            # Дата
+            mtime_str = (f["mtime"].strftime("%d.%m.%Y %H:%M")
+                         if f["mtime"] else "")
+            self.table.setItem(row, 3, QTableWidgetItem(mtime_str))
+
+        # Информация
+        total_kb = sum(f["size_kb"] for f in files)
+        self.info_label.setText(
+            f"Файлов: {len(files)} • всего: {total_kb:.1f} КБ"
+        )
+
+    # ------------------------------------------------------------------ Выделение
+    def _select_all(self):
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item:
+                item.setCheckState(Qt.Checked)
+
+    def _deselect_all(self):
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item:
+                item.setCheckState(Qt.Unchecked)
+
+    # ------------------------------------------------------------------ Удаление
+    def _delete_selected(self):
+        # Собираем отмеченные файлы
+        to_delete = []
+        for row in range(self.table.rowCount()):
+            cb = self.table.item(row, 0)
+            if cb and cb.checkState() == Qt.Checked:
+                name = self.table.item(row, 1).text()
+                to_delete.append(os.path.join(self.pdf_dir, name))
+
+        if not to_delete:
+            QMessageBox.warning(self, "Ошибка",
+                                "Не выбрано ни одного файла")
+            return
+
+        reply = QMessageBox.question(
+            self, "Подтверждение",
+            f"Удалить {len(to_delete)} файл(ов)?\n\n"
+            + "\n".join(f"• {os.path.basename(p)}"
+                        for p in to_delete[:10])
+            + (f"\n… и ещё {len(to_delete) - 10}" if len(to_delete) > 10 else ""),
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        deleted = 0
+        errors = []
+        for p in to_delete:
+            try:
+                os.remove(p)
+                deleted += 1
+            except Exception as e:
+                errors.append(f"{os.path.basename(p)}: {e}")
+
+        msg = f"Удалено: {deleted}"
+        if errors:
+            msg += f"\nОшибки ({len(errors)}):\n" + "\n".join(errors[:5])
+            QMessageBox.warning(self, "Частичное удаление", msg)
+        else:
+            QMessageBox.information(self, "Успех", msg)
+
+        self._load_files()
 
 def main():
     import traceback
