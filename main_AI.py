@@ -19095,9 +19095,21 @@ class MainWindow(QMainWindow):
                     # Диапазон мест этого финала — из real_place_for_final
                     rp = self.real_place_for_final(f.stage) or {}
                     places = rp.get("place_stage") or []
-                    if not places:
+                    # ============ вариант мой ======
+                    sum_players = 0
+                    stage_system = self.get_players_distribution_info()                    
+                    fin = stage_system['finals']
+                    for k in fin:
+                        num_fin = k['number']
+                        if num_fin < places[0]:
+                            sum_players += k['players']
+                        else:
+                            pl_fin = k['players']
+                            places = list(range(sum_players + 1, sum_players + pl_fin + 1))
+                    # if not places:
                         # fallback: от 1 до bs
-                        places = list(range(1, bs + 1))
+
+                        # places = list(range(1, bs + 1))
                     final_1_3.append({
                         "stage":        f.stage,
                         "lo":           min(places),
@@ -32630,6 +32642,79 @@ class MainWindow(QMainWindow):
         return result
 # ==========================================
     def real_place_for_final(self, stage_name):
+            """
+            Определяет места игроков, выходящих в этап stage_name, для жеребьёвки.
+            Возвращает:
+                {'stage': ..., 'stage_exit': ..., 'place_stage': [список мест]}
+            или None, если этап не найден.
+            """
+            group_list = ["Квалификация",
+                        "Квалификация. 1-й полуфинал",
+                        "Квалификация. 2-й полуфинал"]
+
+            # Гарантируем порядок обработки — по порядку добавления в БД
+            system = list(System.select().where(
+                (System.title_id == self.current_title_id) &
+                (System.sex == self.current_sex)
+            ).order_by(System.id))
+            # ==== вариант с правильной жеребьевкой
+            # ─── 1. Полные списки мест для КАЖДОГО этапа: 1..max_player ───
+            # (включая финалы — суперфиналу нужны места из 1-го финала)
+            player_max_stage = {}
+            for h in system:
+                if h.stage:
+                    player_max_stage[h.stage] = list(
+                        range(1, (h.max_player or 0) + 1)
+                    )
+
+            place_players = []
+
+            # ─── 2. Идём по этапам и отрезаем «первые mesta_exit» мест из stage_exit ───
+            for p in system:
+                stage = p.stage
+                stage_out = p.stage_exit
+                if not stage_out:
+                    continue
+
+                mesta_list = list(player_max_stage.get(stage_out, []))
+                exit_out = p.mesta_exit or 0
+
+                # ─── СУПЕРФИНАЛ: переигровка мест 1..exit_out из stage_exit ───
+                # (напр. 1-й финал, места 1..8 — суперфинал заново их разыгрывает)
+                if stage == "Суперфинал":
+                    mesta_stage = list(range(1, exit_out + 1))
+                    place_players.append({
+                        'stage': stage,
+                        'stage_exit': stage_out,
+                        'place_stage': mesta_stage.copy(),
+                    })
+                    # НЕ уменьшаем player_max_stage[stage_out] —
+                    # остальные этапы могут продолжать брать из этого источника
+                    continue
+
+                # ─── Обычная логика для остальных этапов ───
+                mesta_stage = mesta_list[:exit_out]
+
+                if stage not in group_list:
+                    place_players.append({
+                        'stage': stage,
+                        'stage_exit': stage_out,
+                        'place_stage': mesta_stage.copy(),
+                    })
+
+                # уменьшаем источник, чтобы следующие этапы не брали те же места
+                player_max_stage[stage_out] = [
+                    x for x in mesta_list if x not in mesta_stage
+                ]
+
+            # ─── 3. Возврат по имени ───
+            for rp in place_players:
+                if rp['stage'] == stage_name:
+                    return rp
+            return None
+
+
+    def __real_place_for_final(self, stage_name):
         """
         Определяет места игроков, выходящих в этап stage_name, для жеребьёвки.
         Возвращает:
@@ -35380,7 +35465,7 @@ class MainWindow(QMainWindow):
             sorted_group_names = sorted(
                 groups.keys(),
                 key=self._group_num_from_name,
-                reverse=True
+                reverse=False
             )
         else:
             # 2-й финал и далее — по убыванию рейтинга игрока,
