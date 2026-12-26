@@ -39952,7 +39952,13 @@ class CleanupPdfDialog(QDialog):
 def main():
     import traceback
     from PyQt5.QtWidgets import QApplication, QMessageBox
+    # import os, sys
+    # import PyQt5
 
+    # # Явно указать путь к плагинам Qt
+    # _qt_plugins = os.path.join(os.path.dirname(PyQt5.__file__), 'Qt5', 'plugins')
+    # os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = os.path.join(_qt_plugins, 'platforms')
+    # os.environ['QT_PLUGIN_PATH'] = _qt_plugins
     try:
         app = QApplication(sys.argv)
         app.setOrganizationName("TT")
