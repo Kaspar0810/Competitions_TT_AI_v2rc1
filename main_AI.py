@@ -765,8 +765,31 @@ class MainWindow(QMainWindow):
             }
             QPushButton:hover { background-color: #F57C00; }
         """)
+        # reset_btn.clicked.connect(self.reset_filters_on_title_tab)
+        # filters_layout.addWidget(reset_btn)
         reset_btn.clicked.connect(self.reset_filters_on_title_tab)
         filters_layout.addWidget(reset_btn)
+
+        # ─── NEW: кнопка «Просмотр соревнований в PDF» ───
+        self.view_comp_pdf_btn = QPushButton("📄 Просмотр соревнований в PDF")
+        self.view_comp_pdf_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #9C27B0;
+                color: white;
+                padding: 6px;
+                border-radius: 4px;
+                font-size: 11px;
+                font-weight: bold;
+                margin-top: 5px;
+                max-height: 32px;
+            }
+            QPushButton:hover { background-color: #7B1FA2; }
+        """)
+        self.view_comp_pdf_btn.setToolTip(
+            "Открыть PDF-файл соревнования из папки competition_pdf"
+        )
+        self.view_comp_pdf_btn.clicked.connect(self.open_competition_pdf)
+        filters_layout.addWidget(self.view_comp_pdf_btn)
 
         left_layout.addWidget(self.filters_widget)
      
@@ -9030,8 +9053,8 @@ class MainWindow(QMainWindow):
                 # # Загружаем участников
                 self.load_participants_for_title()
                 
-                # Переключаемся на вкладку Участники
-                self.tab_widget.setCurrentIndex(1)
+                # Переключаемся на вкладку Титул
+                self.tab_widget.setCurrentIndex(0)
                 
                 # Обновляем заголовок списка
                 self.competitions_label.setText(f"🏆 Текущее: {title.name[:40]}...")
@@ -12724,6 +12747,100 @@ class MainWindow(QMainWindow):
         self.month_combo.setCurrentText("Все месяцы")
         self.sredi_combo.setCurrentText("Все категории")
         self.load_titles_list()
+
+    def open_competition_pdf(self):
+        """Открывает PDF-файл соревнования из папки competition_pdf.
+
+        Если файл не найден — сообщение пользователю.
+        """
+        if not self.current_title_id:
+            QMessageBox.warning(
+                self, "Ошибка",
+                "Сначала выберите соревнование"
+            )
+            return
+
+        try:
+            title = Title.get_or_none(Title.id == self.current_title_id)
+            if not title:
+                QMessageBox.warning(
+                    self, "Ошибка",
+                    "Соревнование не найдено в базе данных"
+                )
+                return
+
+            # Папка
+            pdf_dir = "competition_pdf"
+            if not os.path.isdir(pdf_dir):
+                QMessageBox.information(
+                    self, "Нет файла",
+                    f"Папка «{pdf_dir}» не найдена.\n"
+                    f"PDF соревнования ещё не создан."
+                )
+                return
+
+            # ─── Имя файла: по short_name_comp (или name) ───
+            short_name = (title.short_name_comp
+                        or title.name
+                        or "")
+            if not short_name:
+                QMessageBox.warning(
+                    self, "Ошибка",
+                    "У соревнования не указано имя — не могу определить PDF"
+                )
+                return
+
+            # Очищаем от недопустимых символов (как при создании файла)
+            clean_name = re.sub(r'[\\/*?:"<>|]', "", str(short_name))
+            clean_name = clean_name[:50] if len(clean_name) > 50 else clean_name
+
+            # ─── Ищем файл: точное совпадение или с расширением .pdf ───
+            candidates = [
+                f"{clean_name}.pdf",
+                f"{clean_name}_comp.pdf",
+                f"{clean_name}_competition.pdf",
+            ]
+            found_path = None
+            for fname in candidates:
+                full = os.path.join(pdf_dir, fname)
+                if os.path.isfile(full):
+                    found_path = full
+                    break
+
+            # ─── Fallback: поиск по префиксу (может быть суффикс _M/_W) ───
+            if not found_path:
+                try:
+                    for f in os.listdir(pdf_dir):
+                        if (f.lower().endswith(".pdf")
+                                and f.startswith(clean_name)):
+                            found_path = os.path.join(pdf_dir, f)
+                            break
+                except Exception:
+                    pass
+
+            if not found_path:
+                QMessageBox.information(
+                    self, "Файл не найден",
+                    f"PDF для соревнования «{title.name}» не найден.\n\n"
+                    f"Ожидаемый файл:\n"
+                    f"{os.path.join(pdf_dir, clean_name + '.pdf')}\n\n"
+                    f"Возможно, PDF ещё не создан."
+                )
+                return
+
+            # ─── Открываем файл ───
+            if sys.platform == 'win32':
+                os.startfile(found_path)
+            else:
+                os.system(f'open "{found_path}"')
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(
+                self, "Ошибка",
+                f"Не удалось открыть PDF: {str(e)}"
+            )
 
     def save_new_competition(self):
         """Сохранение нового соревнования"""
