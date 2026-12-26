@@ -444,6 +444,23 @@ class EditStagesDialog(QDialog):
                 self.title_info_label.setText(f"Соревнование: {self.current_title.name}")
             except:
                 self.title_info_label.setText("Соревнование: не найдено")
+
+    @staticmethod
+    def _group_sort_key(name):
+        """Извлекает номер группы из строки для правильной сортировки.
+
+        '1 группа' → 1, 'группа 12' → 12, 'Финал. 3 группа' → 3.
+        """
+        import re
+        s = str(name or "")
+        m = re.search(r'группа\s*(\d+)', s, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+        m = re.search(r'(\d+)\s*группа', s, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+        nums = re.findall(r'\d+', s)
+        return int(nums[-1]) if nums else 0
 # ==========================    
     def load_stages(self):
         """Загрузка списка этапов (включая смешанные пары, независимо от пола)."""
@@ -861,16 +878,23 @@ class EditStagesDialog(QDialog):
 
         try:
             if "Квалификация" in self.current_stage and "полуфинал" not in self.current_stage:
-                groups = Game_list.select(
-                    Game_list.number_group
-                ).where(
-                    (Game_list.title_id == self.title_id) &
-                    (Game_list.system_id == self.current_system.id)
-                ).distinct().order_by(Game_list.number_group)
-
-                for group in groups:
-                    self.group_combo.addItem(group.number_group)
-                    self.target_group_combo.addItem(group.number_group)
+               
+                groups = list(
+                    Game_list.select(Game_list.number_group)
+                    .where(
+                        (Game_list.title_id == self.title_id) &
+                        (Game_list.system_id == self.current_system.id)
+                    )
+                    .distinct()
+                )
+                # сортируем по числовому номеру
+                group_names = sorted(
+                    {g.number_group for g in groups},
+                    key=self._group_sort_key,
+                )
+                for name in group_names:
+                    self.group_combo.addItem(name)
+                    self.target_group_combo.addItem(name)
 
             elif "полуфинал" in self.current_stage.lower():
                 semi_num = 1 if "1-й" in self.current_stage else 2
@@ -944,8 +968,7 @@ class EditStagesDialog(QDialog):
                         name_item.setBackground(QBrush(QColor(255, 200, 200)))
                         name_item.setForeground(QBrush(QColor(150, 0, 0)))
                     self.group_table.setItem(row, 1, name_item)                                   
-                    # # Город
-                    # self.group_table.setItem(row, 2, QTableWidgetItem(player.city or ""))                                    
+                    # # Город                                   
                     # Регион
                     self.group_table.setItem(row, 3, QTableWidgetItem(player.region_main or ""))                                    
                     # Рейтинг
@@ -968,28 +991,6 @@ class EditStagesDialog(QDialog):
                     self.group_table.setItem(row, 3, QTableWidgetItem(player.region or ""))                                    
                     # Рейтинг
                     self.group_table.setItem(row, 4, QTableWidgetItem(str(player.rank) if player.rank else "0"))
-
-                # if not player:
-                #     continue
-                
-                # # Номер позиции
-                # self.group_table.setItem(row, 0, QTableWidgetItem(str(gp.rank_num_player)))
-                
-                # # Имя игрока
-                # name_item = QTableWidgetItem(player.fio or player.player)
-                # if player.fio == "X" or player.player == "X":
-                #     name_item.setBackground(QBrush(QColor(255, 200, 200)))
-                #     name_item.setForeground(QBrush(QColor(150, 0, 0)))
-                # self.group_table.setItem(row, 1, name_item)
-                
-                # # Город
-                # self.group_table.setItem(row, 2, QTableWidgetItem(player.city or ""))
-                
-                # # Регион
-                # self.group_table.setItem(row, 3, QTableWidgetItem(player.region or ""))
-                
-                # # Рейтинг
-                # self.group_table.setItem(row, 4, QTableWidgetItem(str(player.rank) if player.rank else "0"))
                 
             # Настраиваем внешний вид
             self.group_table.resizeColumnsToContents()
@@ -1025,7 +1026,7 @@ class EditStagesDialog(QDialog):
                     groups[group].append(gp)
                 
                 # Строим дерево
-                for group_name in sorted(groups.keys()):
+                for group_name in sorted(groups.keys(), key=self._group_sort_key):
                     group_item = QTreeWidgetItem(self.groups_tree)
                     group_item.setText(0, f"📁 {group_name}")
                     group_item.setData(0, Qt.UserRole, {"type": "group", "name": group_name})
@@ -1068,8 +1069,8 @@ class EditStagesDialog(QDialog):
                     if group not in groups:
                         groups[group] = []
                     groups[group].append(choice)
-                
-                for group_name in sorted(groups.keys()):
+
+                for group_name in sorted(groups.keys(), key=self._group_sort_key):
                     group_item = QTreeWidgetItem(self.groups_tree)
                     group_item.setText(0, f"📁 {group_name}")
                     group_item.setData(0, Qt.UserRole, {"type": "group", "name": group_name})
