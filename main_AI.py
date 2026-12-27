@@ -21,6 +21,8 @@ from PyQt5.QtCore import QStringListModel
 from PyQt5.QtWidgets import QStackedWidget, QTableWidget, QTableWidgetItem, QTimeEdit
 from PyQt5.QtCore import QMimeData, QEvent, QSettings
 from PyQt5.QtCore import QStandardPaths
+from PyQt5.QtWidgets import QShortcut
+from PyQt5.QtGui import QKeySequence
 
 from datetime import date, datetime, time as dtime, timedelta
 
@@ -136,6 +138,14 @@ class MainWindow(QMainWindow):
         self.setGeometry(100, 100, 1500, 800)
         self.setMinimumSize(1200, 650)
         
+    
+
+        # В __init__ или init_ui:
+        self._esc_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self._esc_shortcut.activated.connect(self._exit_fullscreen_on_esc)
+
+        
+
         # Подключение к БД
         self.db = connect_db()
 
@@ -234,6 +244,13 @@ class MainWindow(QMainWindow):
         self.current_doubles_stage_filter = None      # None = все стадии
         self.current_doubles_status_filter = "all"    # all / played / unplayed
 
+    # def keyPressEvent(self, event):
+    #     """Обработка нажатий клавиш: Esc — выход из полноэкранного режима."""
+    #     if event.key() == Qt.Key_Escape and getattr(self, 'is_fullscreen', False):
+    #         self.toggle_fullscreen()
+    #         event.accept()
+    #         return
+    #     super().keyPressEvent(event)
 
     def open_reference_data_import(self):
         """Открывает диалог импорта справочников (можно перезагружать в любой момент)."""
@@ -765,8 +782,7 @@ class MainWindow(QMainWindow):
             }
             QPushButton:hover { background-color: #F57C00; }
         """)
-        # reset_btn.clicked.connect(self.reset_filters_on_title_tab)
-        # filters_layout.addWidget(reset_btn)
+
         reset_btn.clicked.connect(self.reset_filters_on_title_tab)
         filters_layout.addWidget(reset_btn)
 
@@ -9256,6 +9272,8 @@ class MainWindow(QMainWindow):
 
             # отображение заголовка и информации в QListWidget
             self.change_label_ListWidget(index)
+            # скрываем фильтр соревнований      
+            self.filters_widget.setVisible(False)
         elif index == 3:  # Пары
             # скрываем фильтр соревнований      
             self.filters_widget.setVisible(False)
@@ -11774,13 +11792,18 @@ class MainWindow(QMainWindow):
             import traceback
             traceback.print_exc()
 
+    def _exit_fullscreen_on_esc(self):
+        if getattr(self, 'is_fullscreen', False):
+            self.toggle_fullscreen()
+
     def toggle_fullscreen(self):
-        """Полноэкранный режим"""
-        if self.is_fullscreen:
+        """Переключение полноэкранного режима."""
+        if getattr(self, 'is_fullscreen', False):
             self.showNormal()
+            self.is_fullscreen = False
         else:
             self.showFullScreen()
-        self.is_fullscreen = not self.is_fullscreen
+            self.is_fullscreen = True
     
     def about_dialog(self):
         """О программе"""
