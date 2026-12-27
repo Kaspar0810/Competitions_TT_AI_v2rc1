@@ -244,14 +244,6 @@ class MainWindow(QMainWindow):
         self.current_doubles_stage_filter = None      # None = все стадии
         self.current_doubles_status_filter = "all"    # all / played / unplayed
 
-    # def keyPressEvent(self, event):
-    #     """Обработка нажатий клавиш: Esc — выход из полноэкранного режима."""
-    #     if event.key() == Qt.Key_Escape and getattr(self, 'is_fullscreen', False):
-    #         self.toggle_fullscreen()
-    #         event.accept()
-    #         return
-    #     super().keyPressEvent(event)
-
     def open_reference_data_import(self):
         """Открывает диалог импорта справочников (можно перезагружать в любой момент)."""
         from import_initial_data import ReferenceDataImportDialog
@@ -431,7 +423,6 @@ class MainWindow(QMainWindow):
             self.double_players_model.setData([])
             self.doubles_table_view.setModel(self.double_players_model)
 
-# ==================
     def load_results_for_title(self):
         """Загрузка результатов для выбранного соревнования"""
         if not self.current_title_id:
@@ -11427,6 +11418,9 @@ class MainWindow(QMainWindow):
         duplicate_surnames_action.triggered.connect(self.export_duplicate_surnames_to_pdf)
         print_menu.addAction(duplicate_surnames_action)
 
+        action_draw_list = QAction("Список для жеребьевки…", self)
+        action_draw_list.triggered.connect(self.print_draw_list_for_drawing)
+        print_menu.addAction(action_draw_list)
         # ---- Список пар ----
         list_pairs_action = QAction("🤝 Список пар", self)
         list_pairs_action.triggered.connect(self.print_pairs_dialog)
@@ -11453,9 +11447,9 @@ class MainWindow(QMainWindow):
 
         print_menu.addSeparator()
 
-        action_draw_list = QAction("Список для жеребьевки…", self)
-        action_draw_list.triggered.connect(self.print_draw_list_for_drawing)
-        print_menu.addAction(action_draw_list)
+        prize_list_action = QAction("🏅 Призовая ведомость", self)
+        prize_list_action.triggered.connect(self.print_prize_list)
+        print_menu.addAction(prize_list_action)
 
         print_menu.addSeparator()
         # ---- Чистые таблицы ----
@@ -35313,8 +35307,6 @@ class MainWindow(QMainWindow):
         Текст по центру по горизонтали, прижат к верху внутри своей части.
         """
         from reportlab.platypus import Table, TableStyle, Paragraph
-        # from reportlab.lib import colors
-        # from reportlab.lib.styles import ParagraphStyle as PS
 
         # Стили с центрированием по горизонтали
         stage_center   = PS("ChessStageC",   parent=stage_style,   alignment=1)
@@ -36036,6 +36028,434 @@ class MainWindow(QMainWindow):
         """Открывает диалог очистки папки table_pdf."""
         dlg = CleanupPdfDialog(self, self.current_title_id)
         dlg.exec_()
+
+    def print_prize_list(self):
+        """Печать призовой ведомости (победители и призёры)."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала выберите соревнование")
+            return
+
+        dlg = PrizeListDialog(self, self.current_title_id)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+
+        places_count = dlg.get_places()
+        prize_winner = dlg.get_prize_winner()
+        prize_others = dlg.get_prize_others()
+        coach_award = dlg.get_coach_award()
+
+        # ─── Если нужен тренер — собираем список победителей ───
+        coach_map = {}
+        if coach_award:
+            winners_for_dialog = []
+            # Одиночки-победители
+            for sex, sex_label in (("woman", "Девушки"), ("man", "Юноши")):
+                for p in Player.select().where(
+                    (Player.title_id == self.current_title_id) &
+                    (Player.sex == sex) &
+                    (Player.mesto == 1) &
+                    (Player.player != "X")
+                ):
+                    key = f"single_{sex}"
+                    winners_for_dialog.append({
+                        "key": key,
+                        "label": f"Одиночный разряд / {sex_label} — "
+                                f"{p.fio or p.player}",
+                    })
+
+            # Пары-победители — по одной строке на каждого игрока пары
+            for vid, kind_label in (
+                ("woman", "Пары девушек"),
+                ("man",   "Пары юношей"),
+                ("mix",   "Смешанные пары"),
+            ):
+                for pair in Players_double.select().where(
+                    (Players_double.title_id == self.current_title_id) &
+                    (Players_double.double_vid == vid) &
+                    (Players_double.mesto == 1) &
+                    ~((Players_double.player_1 == "X") &
+                    (Players_double.player_2 == "X"))
+                ):
+                    # Игрок 1
+                    winners_for_dialog.append({
+                        "key": f"pair_{vid}_1",
+                        "label": f"{kind_label} — {pair.player_1}",
+                    })
+                    # Игрок 2
+                    winners_for_dialog.append({
+                        "key": f"pair_{vid}_2",
+                        "label": f"{kind_label} — {pair.player_2}",
+                    })
+
+            if winners_for_dialog:
+                cdlg = CoachAwardDialog(self, winners_for_dialog)
+                if cdlg.exec_() != QDialog.Accepted:
+                    return
+                coach_map = cdlg.get_results()
+
+        try:
+            from reportlab.platypus import (
+                SimpleDocTemplate, Table, TableStyle, Paragraph
+            )
+
+            from xml.sax.saxutils import escape
+
+            # ─── Стили для многострочных ячеек ───
+            cell_style = ParagraphStyle(
+                "Cell", fontName="DejaVuSerif",
+                fontSize=7.5, leading=9,
+            )
+            header_style = ParagraphStyle(
+                "H", fontName="DejaVuSerif-Bold",
+                fontSize=7.5, leading=9, alignment=TA_CENTER,
+            )
+
+            title = Title.get_by_id(self.current_title_id)
+            short_name = title.short_name_comp or title.name or "tour"
+            clean_name = re.sub(r'[\\/*?:"<>|]', "", str(short_name))[:50]
+
+            pdf_dir = "table_pdf"
+            if not os.path.exists(pdf_dir):
+                os.makedirs(pdf_dir)
+            filename = os.path.join(pdf_dir, f"{clean_name}_prize_list.pdf")
+
+            # ─── Сбор строк ───
+            rows = []
+            row_num = 0
+
+            def _add_row(place, kind, fio1, fio2, bday, city, prize_text):
+                """fio1 — фамилия, fio2 — имя+отчество.
+                Склеиваем в одну ячейку с переносом строки.
+                """
+                nonlocal row_num
+                row_num += 1
+
+                # ─── Фамилия + перенос + Имя Отчество ───
+                if fio1 and fio2:
+                    fio_cell = f"{fio1}\n{fio2}"
+                elif fio1:
+                    fio_cell = fio1
+                elif fio2:
+                    fio_cell = fio2
+                else:
+                    fio_cell = ""
+
+                # ─── Вид разряда: если длинный — с переносом ───
+                kind_cell = _wrap_kind(kind)
+
+                rows.append([
+                str(row_num),
+                str(place),
+                Paragraph(kind_cell, cell_style),
+                Paragraph(fio_cell, cell_style),
+                bday,
+                Paragraph(city or "", cell_style),          # ← город тоже Paragraph
+                Paragraph(prize_text or "", cell_style),    # ← приз — тоже (многострочный)
+                "",
+                ])
+
+            def _format_bday(d):
+                if not d:
+                    return ""
+                try:
+                    return d.strftime("%d.%m.%Y")
+                except Exception:
+                    return str(d)
+
+            def _split_fio(fio):
+                """'Иванов Иван Иванович' → ('Иванов', 'Иван Иванович')."""
+                if not fio:
+                    return "", ""
+                parts = fio.strip().split()
+                if len(parts) == 1:
+                    return parts[0], ""
+                return parts[0], " ".join(parts[1:])
+
+            def _prize_for(place):
+                if place == 1:
+                    return prize_winner or prize_others
+                return prize_others
+
+            def _find_player_in_title(fio_short):
+                if not fio_short:
+                    return None
+                p = Player.get_or_none(
+                    (Player.title_id == self.current_title_id) &
+                    (Player.fio == fio_short)
+                )
+                if p:
+                    return p
+                p = Player.get_or_none(
+                    (Player.title_id == self.current_title_id) &
+                    (Player.player == fio_short)
+                )
+                if p:
+                    return p
+                surname = fio_short.split()[0] if fio_short.split() else fio_short
+                return (Player
+                        .select()
+                        .where(
+                            (Player.title_id == self.current_title_id) &
+                            (Player.player.startswith(surname))
+                        )
+                        .first())
+
+            def _wrap_kind(kind_text):
+                """Вставляет перенос в «Вид разряда» для узкой колонки."""
+                if not kind_text:
+                    return ""
+                # Разбиваем на 2 части: 1-е слово — 1-я строка,
+                # остальные — 2-я строка
+                parts = kind_text.split(maxsplit=1)
+                if len(parts) == 2:
+                    return f"{parts[0]}\n{parts[1]}"
+                return kind_text
+
+            # ─── 1. Одиночный разряд: девушки, затем юноши ───
+            for sex, sex_label in (("woman", "Девушки"), ("man", "Юноши")):
+                players = list(
+                    Player.select()
+                    .where(
+                        (Player.title_id == self.current_title_id) &
+                        (Player.sex == sex) &
+                        (Player.mesto > 0) &
+                        (Player.mesto <= places_count) &
+                        (Player.player != "X")
+                    )
+                    .order_by(Player.mesto.asc())
+                )
+                for p in players:
+                    place = p.mesto
+                    fio = p.fio or p.player
+                    fam, name = _split_fio(fio)
+                    _add_row(
+                        place,
+                        "Одиночный разряд",
+                        fam,
+                        name,
+                        _format_bday(p.bday),
+                        p.city or p.region or "",
+                        _prize_for(place),
+                    )
+                    if place == 1 and coach_map:
+                        coach_info = coach_map.get(f"single_{sex}") or {}
+                        coach = coach_info.get("coach", "").strip()
+                        cprize = coach_info.get("prize", "").strip()
+                        if coach:
+                            _add_row(
+                                "",
+                                "Одиночный разряд",
+                                f"Тренер: {coach}",
+                                "",
+                                "",
+                                "",
+                                cprize,
+                            )
+
+            # ─── 2. Парный разряд ───
+            pairs_types = [
+                ("woman", "Пары девушек"),
+                ("man",   "Пары юношей"),
+                ("mix",   "Смешанные пары"),
+            ]
+            for vid, kind_label in pairs_types:
+                pairs = list(
+                    Players_double.select()
+                    .where(
+                        (Players_double.title_id == self.current_title_id) &
+                        (Players_double.double_vid == vid) &
+                        (Players_double.mesto > 0) &
+                        (Players_double.mesto <= places_count) &
+                        ~((Players_double.player_1 == "X") &
+                        (Players_double.player_2 == "X"))
+                    )
+                    .order_by(Players_double.mesto.asc())
+                )
+                for pair in pairs:
+                    place = pair.mesto
+                    prize_text = _prize_for(place)
+
+                    # Игрок 1
+                    p1 = _find_player_in_title(pair.player_1)
+                    if p1:
+                        fio1 = p1.fio or p1.player
+                        fam1, name1 = _split_fio(fio1)
+                        bday1 = _format_bday(p1.bday)
+                        city1 = p1.city or p1.region or ""
+                    else:
+                        fam1, name1 = _split_fio(pair.player_1 or "")
+                        bday1 = ""
+                        city1 = pair.region_1 or ""
+
+                    _add_row(place, kind_label, fam1, name1, bday1, city1, prize_text)
+
+                    # Игрок 2
+                    p2 = _find_player_in_title(pair.player_2)
+                    if p2:
+                        fio2 = p2.fio or p2.player
+                        fam2, name2 = _split_fio(fio2)
+                        bday2 = _format_bday(p2.bday)
+                        city2 = p2.city or p2.region or ""
+                    else:
+                        fam2, name2 = _split_fio(pair.player_2 or "")
+                        bday2 = ""
+                        city2 = pair.region_2 or ""
+
+                    _add_row(place, kind_label, fam2, name2, bday2, city2, prize_text)
+
+                    # ─── Игрок 1 ───
+                    _add_row(place, kind_label, fam1, name1, bday1, city1, prize_text)
+
+                    if place == 1 and coach_map:
+                        c1 = coach_map.get(f"pair_{vid}_1") or {}
+                        coach1 = c1.get("coach", "").strip()
+                        cprize1 = c1.get("prize", "").strip()
+                        if coach1:
+                            _add_row(
+                                "",
+                                kind_label,
+                                f"Тренер: {coach1}",
+                                "",
+                                "",
+                                "",
+                                cprize1,
+                            )
+
+                    # ─── Игрок 2 ───
+                    _add_row(place, kind_label, fam2, name2, bday2, city2, prize_text)
+
+                    if place == 1 and coach_map:
+                        c2 = coach_map.get(f"pair_{vid}_2") or {}
+                        coach2 = c2.get("coach", "").strip()
+                        cprize2 = c2.get("prize", "").strip()
+                        if coach2:
+                            _add_row(
+                                "",
+                                kind_label,
+                                f"Тренер: {coach2}",
+                                "",
+                                "",
+                                "",
+                                cprize2,
+                            )
+
+            if not rows:
+                QMessageBox.information(
+                    self, "Нет данных",
+                    "Нет победителей и призёров с присвоенными местами"
+                )
+                return
+
+            # ─── Заголовок ───
+            header = [
+                Paragraph("№", header_style),
+                Paragraph("Место", header_style),
+                Paragraph("Вид\nразряда", header_style),
+                Paragraph("Фамилия\nИмя Отчество", header_style),
+                Paragraph("Год\nрожд.", header_style),
+                Paragraph("Город", header_style),
+                Paragraph("Вид\nприза", header_style),
+                Paragraph("Подпись", header_style),
+            ]
+
+            # ─── Заголовок (одна строка) ───
+            header = [
+                "№", "Место", "Вид разряда",
+                "Фамилия Имя Отчество",
+                "Дата рожд.", "Город", "Вид приза", "Подпись"
+            ]
+
+            # ─── Стиль для многострочных ячеек ───
+            cell_style = ParagraphStyle(
+                "Cell", fontName="DejaVuSerif",
+                fontSize=8, leading=10,
+            )
+
+            table_data = [header] + rows
+
+            col_widths = [
+                0.7*cm,   # №
+                1.0*cm,   # Место
+                2.4*cm,   # Вид разряда (с переносом)
+                4.4*cm,   # ФИО (с переносом)
+                1.8*cm,   # Год рожд.
+                3.0*cm,   # Город
+                2.8*cm,   # Вид приза
+                2.5*cm,   # Подпись
+            ]
+
+            # «Фамилия» и «Имя Отчество» — две строки
+            table = Table(table_data, colWidths=col_widths, repeatRows=1) 
+
+            style = [
+                ('FONTNAME', (0, 0), (-1, -1), 'DejaVuSerif'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.yellow),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.darkblue),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('GRID', (0, 0), (-1, -1), 0.3, colors.grey),
+                ('BOX', (0, 0), (-1, -1), 0.5, colors.darkblue),
+                ('ALIGN', (2, 1), (2, -1), 'LEFT'),      # Вид разряда
+                ('ALIGN', (3, 1), (3, -1), 'LEFT'),      # ФИО
+                ('ALIGN', (5, 1), (5, -1), 'LEFT'),      # Город
+                ('ALIGN', (6, 1), (6, -1), 'LEFT'),      # Вид приза
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ]
+
+            table.setStyle(TableStyle(style))
+
+            # ─── Заголовок ───
+            title_style = ParagraphStyle(
+                "T", fontName="DejaVuSerif-Bold",
+                fontSize=14, leading=16,
+                alignment=TA_CENTER, spaceAfter=6,
+            )
+            sub_style = ParagraphStyle(
+                "S", fontName="DejaVuSerif",
+                fontSize=10, leading=12,
+                alignment=TA_CENTER, spaceAfter=12,
+            )
+
+            story = [
+                Paragraph("ПРИЗОВАЯ ВЕДОМОСТЬ", title_style),
+                table,
+            ]
+
+            doc = SimpleDocTemplate(
+                filename, pagesize=A4,
+                topMargin=25*mm, bottomMargin=25*mm,
+                leftMargin=10*mm, rightMargin=10*mm,
+            )
+            # ─── Заголовок страницы через func_zagolovok ───
+            doc.build(
+                story,
+                onFirstPage=self.func_zagolovok,
+                onLaterPages=self.func_zagolovok,
+            )
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Призовая ведомость сохранена:\n{filename}"
+            )
+
+            reply = QMessageBox.question(
+                self, "Открыть файл",
+                "Открыть созданный PDF?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if sys.platform == "win32":
+                    os.startfile(filename)
+                else:
+                    os.system(f'open "{filename}"')
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось создать ведомость: {e}")
 
 class ClearDeletedDialog(QDialog):
     """
@@ -39773,10 +40193,7 @@ class SchedulePDFDialog(QDialog):
             elements.append(Paragraph(
                 f"СРЕДИ {self.sredi.upper()} {self.vozrast.upper()}",
                 style_title))
-            # if self.title.vid_turnira:
-            #     elements.append(Paragraph(
-            #         f"«{escape(self.title.vid_turnira.upper())}»",
-            #         style_title))
+
             elements.append(Spacer(1, 6*mm))
             elements.append(Paragraph("ПРЕДВАРИТЕЛЬНОЕ РАСПИСАНИЕ", style_subtitle))
 
@@ -40088,6 +40505,148 @@ class CleanupPdfDialog(QDialog):
             QMessageBox.information(self, "Успех", msg)
 
         self._load_files()
+
+class PrizeListDialog(QDialog):
+    """Диалог настроек призовой ведомости."""
+
+    def __init__(self, parent, title_id):
+        super().__init__(parent)
+        self.parent = parent
+        self.title_id = title_id
+
+        self.setWindowTitle("Призовая ведомость")
+        self.setModal(True)
+        self.setMinimumWidth(500)
+
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        # ─── Количество мест ───
+        self.places_spin = QSpinBox()
+        self.places_spin.setMinimum(1)
+        self.places_spin.setMaximum(10)
+        self.places_spin.setValue(3)
+        form.addRow("Количество мест:", self.places_spin)
+
+        # ─── Вид приза для победителя ───
+        self.prize_winner_edit = QLineEdit()
+        self.prize_winner_edit.setPlaceholderText("Например: Кубок, медаль (1 место)")
+        form.addRow("Вид приза (победитель):", self.prize_winner_edit)
+
+        # ─── Вид приза для призёров ───
+        self.prize_others_edit = QLineEdit()
+        self.prize_others_edit.setPlaceholderText("Например: Медаль, грамота")
+        form.addRow("Вид приза (призёры):", self.prize_others_edit)
+
+        # ─── Награждение тренера ───
+        self.coach_cb = QCheckBox("Награждать тренера победителя")
+        form.addRow("", self.coach_cb)
+
+        layout.addLayout(form)
+
+        # Пояснение
+        info = QLabel(
+            "Если отмечено «Награждать тренера», после нажатия OK "
+            "откроется окно, где можно вписать ФИО тренера и вид приза "
+            "для каждого победителя (по разрядам)."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#668; font-size:11px; padding:4px;")
+        layout.addWidget(info)
+
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        layout.addWidget(bb)
+
+    # ─── Геттеры ───
+    def get_places(self):
+        return self.places_spin.value()
+
+    def get_prize_winner(self):
+        return self.prize_winner_edit.text().strip()
+
+    def get_prize_others(self):
+        return self.prize_others_edit.text().strip()
+
+    def get_coach_award(self):
+        return self.coach_cb.isChecked()
+
+class CoachAwardDialog(QDialog):
+    """Диалог заполнения тренеров для победителей (по разрядам)."""
+
+    def __init__(self, parent, winners):
+        """
+        winners : list[dict] — [{'key': ..., 'label': 'Одиночный разряд / Девушки'}, ...]
+        """
+        super().__init__(parent)
+        self.parent = parent
+        self.winners = winners
+
+        self.setWindowTitle("Награждение тренеров")
+        self.setModal(True)
+        self.setMinimumSize(800, 400)
+
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+
+        info = QLabel(
+            "Для каждого победителя укажите ФИО тренера и вид приза.\n"
+            "Если тренера награждать не нужно — оставьте поле «ФИО тренера» пустым."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#333; padding:4px;")
+        layout.addWidget(info)
+
+        self.table = QTableWidget()
+        self.table.setColumnCount(3)
+        self.table.setHorizontalHeaderLabels(
+            ["Вид разряда / Победитель", "ФИО тренера", "Вид приза тренера"]
+        )
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.setEditTriggers(QTableWidget.AllEditTriggers)
+        self.table.setRowCount(len(self.winners))
+
+        for row, w in enumerate(self.winners):
+            item = QTableWidgetItem(w.get("label", ""))
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(row, 0, item)
+
+            coach_edit = QLineEdit()
+            coach_edit.setPlaceholderText("Фамилия И.О.")
+            self.table.setCellWidget(row, 1, coach_edit)
+
+            prize_edit = QLineEdit()
+            prize_edit.setPlaceholderText("Грамота / Медаль")
+            self.table.setCellWidget(row, 2, prize_edit)
+
+        layout.addWidget(self.table, 1)
+
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        layout.addWidget(bb)
+
+    def get_results(self):
+        """Возвращает {key: {'coach': str, 'prize': str}}."""
+        out = {}
+        for row, w in enumerate(self.winners):
+            key = w.get("key")
+            coach_widget = self.table.cellWidget(row, 1)
+            prize_widget = self.table.cellWidget(row, 2)
+            coach = coach_widget.text().strip() if isinstance(coach_widget, QLineEdit) else ""
+            prize = prize_widget.text().strip() if isinstance(prize_widget, QLineEdit) else ""
+            out[key] = {"coach": coach, "prize": prize}
+        return out
 
 def main():
     import traceback
