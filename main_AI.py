@@ -11447,9 +11447,18 @@ class MainWindow(QMainWindow):
 
         print_menu.addSeparator()
 
-        prize_list_action = QAction("🏅 Призовая ведомость", self)
-        prize_list_action.triggered.connect(self.print_prize_list)
-        print_menu.addAction(prize_list_action)
+        # prize_list_action = QAction("🏅 Призовая ведомость", self)
+        # prize_list_action.triggered.connect(self.print_prize_list)
+        # print_menu.addAction(prize_list_action)
+        prize_menu = print_menu.addMenu("🏅 Призовая ведомость")
+
+        prize_filled_action = QAction("Заполненная", self)
+        prize_filled_action.triggered.connect(self.print_prize_list)
+        prize_menu.addAction(prize_filled_action)
+
+        prize_blank_action = QAction("Чистая", self)
+        prize_blank_action.triggered.connect(self.print_prize_list_blank)
+        prize_menu.addAction(prize_blank_action)
 
         print_menu.addSeparator()
         # ---- Чистые таблицы ----
@@ -36438,6 +36447,155 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Успех",
                 f"Призовая ведомость сохранена:\n{filename}"
+            )
+
+            reply = QMessageBox.question(
+                self, "Открыть файл",
+                "Открыть созданный PDF?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if sys.platform == "win32":
+                    os.startfile(filename)
+                else:
+                    os.system(f'open "{filename}"')
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось создать ведомость: {e}")
+
+    def print_prize_list_blank(self):
+        """Печать пустой призовой ведомости (только заголовок + N пустых строк)."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала выберите соревнование")
+            return
+
+        # ─── Спрашиваем количество строк ───
+        rows_count, ok = QInputDialog.getInt(
+            self,
+            "Чистая ведомость",
+            "Сколько строк в ведомости?",
+            10,      # значение по умолчанию
+            1,       # минимум
+            100,     # максимум
+            1,       # шаг
+        )
+        if not ok or rows_count < 1:
+            return
+
+        try:
+            from reportlab.platypus import (
+                SimpleDocTemplate, Table, TableStyle, Paragraph
+            )
+            from xml.sax.saxutils import escape
+
+            title = Title.get_by_id(self.current_title_id)
+            short_name = title.short_name_comp or title.name or "tour"
+            clean_name = re.sub(r'[\\/*?:"<>|]', "", str(short_name))[:50]
+
+            pdf_dir = "table_pdf"
+            if not os.path.exists(pdf_dir):
+                os.makedirs(pdf_dir)
+            filename = os.path.join(pdf_dir, f"{clean_name}_prize_list_blank.pdf")
+
+            # ─── Стили ───
+            cell_style = ParagraphStyle(
+                "Cell", fontName="DejaVuSerif",
+                fontSize=7.5, leading=9,
+            )
+            header_style = ParagraphStyle(
+                "H", fontName="DejaVuSerif-Bold",
+                fontSize=7.5, leading=9, alignment=TA_CENTER,
+            )
+
+            # ─── Заголовок таблицы ───
+            header = [
+                Paragraph("№", header_style),
+                Paragraph("Место", header_style),
+                Paragraph("Вид\nразряда", header_style),
+                Paragraph("Фамилия\nИмя Отчество", header_style),
+                Paragraph("Дата\nрожд.", header_style),
+                Paragraph("Город", header_style),
+                Paragraph("Вид\nприза", header_style),
+                Paragraph("Подпись", header_style),
+            ]
+
+            # ─── Пустые строки ───
+            rows = []
+            for i in range(1, rows_count + 1):
+                rows.append([
+                    str(i),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ])
+
+            table_data = [header] + rows
+
+            col_widths = [
+                0.7*cm,   # №
+                1.5*cm,   # Место
+                2.4*cm,   # Вид разряда (с переносом)
+                4.4*cm,   # ФИО (с переносом)
+                1.8*cm,   # Год рожд.
+                2.8*cm,   # Город
+                2.8*cm,   # Вид приза
+                2.3*cm,   # Подпись
+            ]
+
+            table = Table(table_data, colWidths=col_widths, repeatRows=1)
+
+            style = [
+                ('FONTNAME', (0, 0), (-1, -1), 'DejaVuSerif'),
+                ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.yellow),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.darkblue),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('GRID', (0, 0), (-1, -1), 0.3, colors.grey),
+                ('BOX', (0, 0), (-1, -1), 0.5, colors.darkblue),
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ]
+            table.setStyle(TableStyle(style))
+
+            # ─── Заголовок документа ───
+            title_style = ParagraphStyle(
+                "T", fontName="DejaVuSerif-Bold",
+                fontSize=14, leading=16,
+                alignment=TA_CENTER, spaceAfter=6,
+            )
+            sub_style = ParagraphStyle(
+                "S", fontName="DejaVuSerif",
+                fontSize=10, leading=12,
+                alignment=TA_CENTER, spaceAfter=12,
+            )
+
+            story = [
+                Paragraph("ПРИЗОВАЯ ВЕДОМОСТЬ", title_style),
+                table,
+            ]
+
+            doc = SimpleDocTemplate(
+                filename, pagesize=A4,
+                topMargin=25*mm, bottomMargin=25*mm,
+                leftMargin=10*mm, rightMargin=10*mm,
+            )
+            doc.build(
+                story,
+                onFirstPage=self.func_zagolovok,
+                onLaterPages=self.func_zagolovok,
+            )
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Чистая призовая ведомость сохранена:\n{filename}"
             )
 
             reply = QMessageBox.question(
