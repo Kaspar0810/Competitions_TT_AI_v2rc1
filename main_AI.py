@@ -267,7 +267,6 @@ class MainWindow(QMainWindow):
         for filename in os.listdir(backup_dir):
             filepath = os.path.join(backup_dir, filename)
             if os.path.isfile(filepath) and filename.endswith(('.sql', '.zip')):
-                # mtime = datetime.datetime.fromtimestamp(os.path.getmtime(filepath))
                 mtime = datetime.fromtimestamp(os.path.getmtime(filepath))
                 if (now - mtime).days >= days:
                     old_files.append(filepath)
@@ -7268,20 +7267,38 @@ class MainWindow(QMainWindow):
         view_notes_btn.setStyleSheet(self.get_button_style())
         view_notes_btn.clicked.connect(self.show_notes_dialog)
         self.dynamic_filters_layout.addWidget(view_notes_btn)
+        # удалить заметку
+        self.delete_note_btn = QPushButton("🗑️ Удалить заметку")
+        self.delete_note_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #f44336;
+                color: white;
+                padding: 6px;
+                border-radius: 4px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: #d32f2f; }
+        """)
+        self.delete_note_btn.setToolTip(
+            "Очистить поле «Заметки» у текущего соревнования"
+        )
+        self.delete_note_btn.clicked.connect(self.delete_title_note)
+        self.dynamic_filters_layout.addWidget(self.delete_note_btn)
 
         # Справка
-        help_btn = QPushButton("❓ Справка")
-        help_btn.setMinimumHeight(35)
-        help_btn.setStyleSheet(self.get_button_style())
-        help_btn.clicked.connect(self.show_help)
-        self.dynamic_filters_layout.addWidget(help_btn)
+        self.help_btn = QPushButton("❓ Справка")
+        self.help_btn.setMinimumHeight(35)
+        self.help_btn.setStyleSheet(self.get_button_style())
+        self.help_btn.clicked.connect(self.show_help)
+        self.dynamic_filters_layout.addWidget(self.help_btn)
 
         # О программе
-        about_btn = QPushButton("ℹ️ О программе")
-        about_btn.setMinimumHeight(35)
-        about_btn.setStyleSheet(self.get_button_style())
-        about_btn.clicked.connect(self.about_dialog)
-        self.dynamic_filters_layout.addWidget(about_btn)
+        self.about_btn = QPushButton("ℹ️ О программе")
+        self.about_btn.setMinimumHeight(35)
+        self.about_btn.setStyleSheet(self.get_button_style())
+        self.about_btn.clicked.connect(self.about_dialog)
+        self.dynamic_filters_layout.addWidget(self.about_btn)
 
         self.dynamic_filters_layout.addStretch()
 
@@ -13999,11 +14016,153 @@ class MainWindow(QMainWindow):
     def calculate_rating(self):
         QMessageBox.information(self, "Рейтинг", "Расчет рейтинга")
 
+    def delete_title_note(self):
+        """Очищает поле notes у текущего соревнования."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала выберите соревнование")
+            return
+
+        try:
+            title = Title.get_or_none(Title.id == self.current_title_id)
+            if not title:
+                QMessageBox.warning(self, "Ошибка",
+                                    "Соревнование не найдено в базе данных")
+                return
+
+            current_note = (title.notes or "").strip()
+            if not current_note:
+                QMessageBox.information(
+                    self, "Информация",
+                    "У этого соревнования нет заметок — нечего удалять."
+                )
+                return
+
+            # ─── Подтверждение ───
+            preview = current_note[:300]
+            if len(current_note) > 300:
+                preview += "…"
+
+            reply = QMessageBox.question(
+                self, "Удалить заметку",
+                f"Удалить заметку у соревнования «{title.name}»?\n\n"
+                f"Текст заметки:\n{preview}\n\n"
+                f"Продолжить?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+
+            # ─── Очищаем поле ───
+            title.notes = ""
+            title.save()
+
+            # ─── Обновляем форму/виджеты, если открыта ───
+            try:
+                # Если в форме «Заметки» есть QTextEdit / QLineEdit с текстом
+                if hasattr(self, 'notes_text_edit') and self.notes_text_edit:
+                    self.notes_text_edit.clear()
+                if hasattr(self, 'note_text_edit') and self.note_text_edit:
+                    self.note_text_edit.clear()
+                if hasattr(self, 'notes_edit') and self.notes_edit:
+                    self.notes_edit.clear()
+                if hasattr(self, 'title_notes_edit') and self.title_notes_edit:
+                    self.title_notes_edit.clear()
+            except Exception:
+                pass
+
+            QMessageBox.information(self, "Успех",
+                                    "Заметка удалена")
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось удалить заметку: {e}")
+
     def show_notes(self):
         QMessageBox.information(self, "Заметки", "Показать заметки")
 
     def show_help(self):
-        QMessageBox.information(self, "Справка", "Справка по программе")           
+        self.help_btn.clicked.connect(self.show_help)          
+
+# ========= справка о работе с программой ==========
+    def show_about(self):
+        QMessageBox.information(
+            self, "О программе",
+            "<b>Панель управления соревнованиями</b><br>"
+            "Версия 3.0<br><br>"
+            "Управление соревнованиями по настольному теннису:<br>"
+            "участники, пары, жеребьёвки, результаты, рейтинг, "
+            "печать протоколов и ведомостей.<br><br>"
+            "© 2024–2026"
+        )
+
+    def show_help(self):
+        """Открывает окно с краткой справкой по работе с программой."""
+        from PyQt5.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QTextEdit, QLabel
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Справка — Панель управления соревнованиями")
+        dlg.setModal(True)
+        dlg.setMinimumSize(900, 650)
+
+        layout = QVBoxLayout(dlg)
+
+        # ─── Заголовок ───
+        title = QLabel("📖 Краткая справка")
+        title.setStyleSheet(
+            "font-size: 16px; font-weight: bold; color: #4CAF50; padding: 4px;"
+        )
+        layout.addWidget(title)
+
+        # ─── Текст справки ───
+        text_edit = QTextEdit()
+        text_edit.setReadOnly(True)
+        text_edit.setStyleSheet("""
+            QTextEdit {
+                font-size: 13px;
+                background-color: #fafafa;
+                border: 1px solid #ccc;
+                padding: 10px;
+            }
+        """)
+        text_edit.setHtml(self._get_help_html())
+        layout.addWidget(text_edit, 1)
+
+        # ─── Кнопки ───
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        close_btn = QPushButton("Закрыть")
+        close_btn.setStyleSheet(
+            "background:#4CAF50; color:white; padding:8px 20px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+        dlg.exec_()
+
+    def _get_help_html(self):
+        """HTML-содержимое справки из файла help.html."""
+        import os, sys
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        help_path = os.path.join(base, "help.html")
+        # import os
+        # help_path = os.path.join(
+        #     os.path.dirname(os.path.abspath(__file__)), "help.html"
+        # )
+        try:
+            with open(help_path, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception as e:
+            print(f"Не удалось загрузить help.html: {e}")
+            return (
+                "<h2>Справка недоступна</h2>"
+                "<p>Файл <code>help.html</code> не найден рядом с программой.</p>"
+            )
+#=====================
 
     def get_players_count_by_status(self, title_id, status=None):
         """Получение количества игроков по статусу заявки"""
@@ -16641,9 +16800,7 @@ class MainWindow(QMainWindow):
             
             # Первый проход: определяем максимальную ширину
             temp_games_list = []
-            # total_players = Player.select().where(
-            #                     (Player.title_id == self.current_title_id) &
-            #                     (Player.sex == sex)).count()
+
             for system in systems:
                 total_players = Player.select().where(
                     (Player.title_id == self.current_title_id) &
@@ -17214,8 +17371,7 @@ class MainWindow(QMainWindow):
             # Проверяем наличие связанных данных
             results_count = Result.select().where(Result.system_id == system_id).count()
             games_count = Game_list.select().where(Game_list.system_id == system_id).count()
-            # choices_count = Choice.select().where(Choice.title_id == self.current_title_id).count()
-            
+ 
             total_count = results_count + games_count
             
             if total_count > 0:
@@ -17224,8 +17380,7 @@ class MainWindow(QMainWindow):
                     message += f"📊 Результаты: {results_count} записей\n"
                 if games_count > 0:
                     message += f"🎮 Игры: {games_count} записей\n"
-                # if choices_count > 0:
-                #     message += f"🎯 Выборы: {choices_count} записей\n"
+
                 message += f"\nПри изменении параметров этапа все эти данные будут удалены.\n\nПродолжить?"
                 
                 reply = QMessageBox.question(self, "Предупреждение", 
@@ -17336,7 +17491,6 @@ class MainWindow(QMainWindow):
                     ).where(System.id < system.id).order_by(System.id.desc()).first()
                     
                     # Рассчитываем количество игр
-                    # group_sizes = self.calculate_group_sizes(total_players, new_total_group)
                     total_games = self.calculate_total_games(
                         new_table_type, 
                         total_players, 
@@ -17662,7 +17816,6 @@ class MainWindow(QMainWindow):
             self.groups_widget.setVisible(True)
             self.total_groups.setEnabled(True)
             self.total_groups.setFocus()
-            # print("Поле 'Количество групп' показано")
         else:
             # Скрываем поле для остальных этапов
             self.groups_widget.setVisible(False)
