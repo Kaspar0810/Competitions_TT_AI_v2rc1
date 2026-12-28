@@ -2,6 +2,17 @@
 import sys
 import os
 import platform
+import tempfile
+import pymysql
+import pandas as pd
+import math
+import re
+import random
+import logging
+import subprocess
+import openpyxl as op
+import db_setup
+
 from pathlib import Path 
 
 from PyQt5.QtWidgets import (
@@ -36,11 +47,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import ParagraphStyle as PS
 from reportlab.lib.enums import TA_CENTER
-
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import Color, black, blue
-import tempfile
-import pymysql
 
 from log_setup import get_log_dir, get_log_file
 from models import connect_db, close_db
@@ -53,39 +61,15 @@ from models import (Referee, GskMember, Title, Team, Players_double, Player, Ref
                        R_list_d, R_list_m, Choice, System, City, Players_full,
                          Game_list, Delete_player, Choice_Team, Choice_double_player, Plan, db)
 
-# import datetime
-from datetime import date, datetime, time as dtime, timedelta
+
+
 from typing import List, Tuple, Dict, Optional, Set
-
-import pandas as pd
-import math
-import re
-import random
-
-import subprocess
-import openpyxl as op
 
 from collections import defaultdict
 
 from PyPDF2 import PdfMerger 
-
-import db_setup
-
 from db_setup import setup_database
-
-import logging
-import os
-import sys
 from logging.handlers import RotatingFileHandler
-
-from PyQt5.QtCore import QStandardPaths
-
-# ======================== 1-й вариан расписания ======
-import os
-import sys
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.pdfbase.pdfmetrics import registerFontFamily
 
 
 def resource_path(relative_path):
@@ -13869,16 +13853,13 @@ class MainWindow(QMainWindow):
         layout.addLayout(btn_row)
 
         dlg.exec_()
-
+        
     def _get_help_html(self):
         """HTML-содержимое справки из файла help.html."""
-        import os, sys
-        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-        help_path = os.path.join(base, "help.html")
-        # import os
-        # help_path = os.path.join(
-        #     os.path.dirname(os.path.abspath(__file__)), "help.html"
-        # )
+        import os
+        help_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "help.html"
+        )
         try:
             with open(help_path, "r", encoding="utf-8") as f:
                 return f.read()
