@@ -1444,39 +1444,6 @@ class MainWindow(QMainWindow):
             import traceback
             traceback.print_exc()
 
-    # def open_update_rating_dialog(self):
-    #     """Открывает диалог загрузки рейтингов и обновляет рейтинг участников"""
-    #     # from import_initial_data import RatingFileDialog  # или откуда у вас диалог
-
-    #     try:
-    #         dialog = RatingFileDialog(self)
-    #         if dialog.exec_() != QDialog.Accepted:
-    #             return
-
-    #         # После успешной загрузки обновляем рейтинги участников
-    #         updated_count = self.update_players_rating_from_lists()
-
-    #         # Обновляем r_date в Title на текущий месяц
-    #         current_month = QDate.currentDate().toString("yyyy_MM")
-    #         Title.update(r_date=current_month).execute()
-    #         print(f"r_date обновлён на {current_month}")
-
-    #         QMessageBox.information(
-    #             self,
-    #             "Успех",
-    #             f"Рейтинг обновлён.\nОбновлено записей участников: {updated_count}\n"
-    #             f"Дата рейтинга: {current_month}"
-    #         )
-
-    #         # Обновляем таблицу участников, если она открыта
-    #         if self.current_title_id:
-    #             self.load_participants_for_title()
-
-    #     except Exception as e:
-    #         QMessageBox.critical(self, "Ошибка", f"Не удалось обновить рейтинг: {str(e)}")
-    #         import traceback
-    #         traceback.print_exc()
-
     def open_update_rating_dialog(self, outdated_ids=None):
         """
         Открывает диалог загрузки рейтингов и обновляет рейтинг участников.
@@ -1845,53 +1812,6 @@ class MainWindow(QMainWindow):
                 self.new_comp_secretary_city,      # ← NEW
                 self.new_comp_secretary_cat,
             )
-    # def find_referee_in_db(self, search_text, name_edit, category_combo):
-    #     """
-    #     Поиск судьи в базе данных.
-
-    #     При нахождении:
-    #     • в поле name_edit подставляется строка «Фамилия И.О./Город»
-    #         (или «Фамилия И.О.», если города нет, или уже готовая
-    #         строка, если в поле family уже есть '/' );
-    #     • в category_combo устанавливается соответствующая категория.
-    #     """
-    #     try:
-    #         referees = Referee.select().where(Referee.family.contains(search_text))
-
-    #         if referees.count() > 0:
-    #             referee = referees.first()
-
-    #             family_raw = (referee.family or "").strip()
-    #             city_raw = (referee.city or "").strip()
-
-    #             # family может быть уже в формате "Фамилия И.О./Город"
-    #             if "/" in family_raw:
-    #                 full_str = family_raw
-    #             elif city_raw:
-    #                 full_str = f"{family_raw}/{city_raw}"
-    #             else:
-    #                 full_str = family_raw
-
-    #             # Подставляем в поле — блокируем сигналы, чтобы не вызвать рекурсию
-    #             name_edit.blockSignals(True)
-    #             try:
-    #                 name_edit.setText(full_str)
-    #             finally:
-    #                 name_edit.blockSignals(False)
-
-    #             # Устанавливаем категорию
-    #             category_text = self.get_category_display(referee.category)
-    #             idx = category_combo.findText(category_text)
-    #             if idx >= 0:
-    #                 category_combo.setCurrentIndex(idx)
-
-    #             self.show_referee_tooltip(referee.family, referee.category)
-    #         else:
-    #             # Не нашли — сбрасываем категорию
-    #             category_combo.setCurrentIndex(0)
-
-    #     except Exception as e:
-    #         print(f"Ошибка поиска судьи: {e}")
 
     def find_referee_in_db(self, search_text, name_edit, city_edit, category_combo):
         """
@@ -2833,12 +2753,6 @@ class MainWindow(QMainWindow):
         self.doubles_stage_filter_combo.addItem("Все стадии")
 
         try:
-            # vid_map = {"мужские": "man", "женские": "woman", "смешанные": "mix"}
-            # vid_text = (
-            #     self.double_vid_combo.currentText()
-            #     if hasattr(self, 'double_vid_combo') else "мужские"
-            # )
-            # vid = vid_map.get(vid_text, "man")
             vid = self.get_current_double_vid()          # ← вместо vid_map.get(...)
             results = Result.select().where(
                 (Result.title_id == self.current_title_id) &
@@ -4298,7 +4212,6 @@ class MainWindow(QMainWindow):
             return
         
         # Определяем пол для фильтрации
-        # sex = self.current_sex if self.current_sex else "man"
         vid = self.double_vid_combo.currentText()
         
         # Удаляем старые записи для этого соревнования и пола
@@ -4306,10 +4219,7 @@ class MainWindow(QMainWindow):
             (Choice_double_player.title_id == self.current_title_id) &
             (Choice_double_player.vid_para == vid)
         ).execute()
-        
-        # # Получаем пары из Players_double с учётом вида пары
-        # vid = self.double_vid_combo.currentText() if hasattr(self, 'double_vid_combo') else "мужские"
-        
+                
         query = (Players_double
          .select()
          .where(
@@ -5498,34 +5408,6 @@ class MainWindow(QMainWindow):
         self.double_region_edit.setReadOnly(True)
         row2.addWidget(self.double_region_edit)
 
-        # # ---- Комбобокс выбора вида пары ----
-        # row2.addWidget(QLabel("Вид:"))
-        # self.double_vid_combo = QComboBox()
-        # self.double_vid_combo.addItems(["мужские", "женские", "смешанные"])
-        # self.double_vid_combo.setMinimumWidth(180)          # Минимальная ширина
-        # self.double_vid_combo.setMinimumHeight(25)          # Высота
-        # self.double_vid_combo.setStyleSheet("""
-        #     QComboBox {
-        #         font-size: 12px;
-        #         padding: 4px 8px;
-        #         border: 1px solid #ccc;
-        #         border-radius: 4px;
-        #         background-color: white;
-        #     }
-        #     QComboBox:hover {
-        #         border: 1px solid #4CAF50;
-        #     }
-        #     QComboBox::drop-down {
-        #         width: 24px;
-        #     }
-        #     QComboBox QAbstractItemView {
-        #         font-size: 12px;
-        #         padding: 4px;
-        #     }
-        # """)
-        # self.double_vid_combo.currentIndexChanged.connect(self.on_double_vid_changed)
-        # row2.addWidget(self.double_vid_combo)
-
         form_main_layout.addLayout(row2)
 
         double_list_layout.addWidget(form_widget)
@@ -5804,162 +5686,6 @@ class MainWindow(QMainWindow):
                 )
         except Exception as e:
             print(f"on_no_third_place_pairs_changed: {e}")
-
-    # def create_participants_tab(self):
-    #     """Вкладка участников - с поиском по спискам и автодополнением"""
-    #     tab_widget = QWidget()
-    #     main_layout = QVBoxLayout(tab_widget)
-    #     main_layout.setSpacing(3)
-    #     main_layout.setContentsMargins(3, 3, 3, 3)
-        
-    #     # Стиль для полей ввода
-    #     input_style = """
-    #         QLineEdit, QDateEdit, QComboBox {
-    #             max-height: 26px;
-    #             min-height: 24px;
-    #             padding: 2px 4px;
-    #             font-size: 14px;
-    #             border: 1px solid #ccc;
-    #             border-radius: 3px;
-    #         }
-    #         QLabel {
-    #             font-size: 10px;
-    #             font-weight: bold;
-    #         }
-    #     """
-        
-    #     form_widget = QWidget()
-    #     form_widget.setMaximumHeight(350)
-    #     form_layout = QGridLayout(form_widget)
-    #     form_layout.setSpacing(4)
-    #     form_layout.setContentsMargins(4, 4, 4, 4)
-        
-    #     # Ряд 1: ФИО
-    #     label_fio = QLabel("ФИО:")
-    #     label_fio.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_fio, 0, 0)
-        
-    #     self.fio_edit = QLineEdit()
-    #     self.fio_edit.setPlaceholderText("Введите фамилию для поиска...")
-    #     self.fio_edit.setStyleSheet(input_style)
-    #     self.fio_edit.textChanged.connect(self.on_fio_text_changed)
-    #     self.fio_edit.returnPressed.connect(self.on_fio_enter_pressed)
-    #     form_layout.addWidget(self.fio_edit, 0, 1, 1, 9)
-        
-    #     # Ряд 2: Отчество (с автодополнением)
-    #     label_patronymic = QLabel("Отчество:")
-    #     label_patronymic.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_patronymic, 1, 0)
-        
-    #     self.patronymic_edit = QLineEdit()
-    #     self.patronymic_edit.setPlaceholderText("Иванович")
-    #     self.patronymic_edit.setStyleSheet(input_style)
-    #     self.patronymic_edit.textChanged.connect(self.on_patronymic_text_changed)
-    #     self.patronymic_edit.returnPressed.connect(self.on_patronymic_enter_pressed)
-    #     form_layout.addWidget(self.patronymic_edit, 1, 1, 1, 3)
-        
-    #     # Создаем QCompleter для отчества
-    #     self.patronymic_completer = QCompleter()
-    #     self.patronymic_completer.setCaseSensitivity(Qt.CaseInsensitive)
-    #     self.patronymic_completer.setFilterMode(Qt.MatchStartsWith)
-    #     self.patronymic_completer.setCompletionMode(QCompleter.PopupCompletion)
-    #     self.patronymic_edit.setCompleter(self.patronymic_completer)
-        
-    #     # Ряд 3: Дата рождения
-    #     label_birth = QLabel("Дата рожд.:")
-    #     label_birth.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_birth, 1, 4)
-        
-    #     self.birth_date_edit = QLineEdit()
-    #     self.birth_date_edit.setPlaceholderText("ДД.ММ.ГГГГ")
-    #     self.birth_date_edit.setInputMask("99.99.9999")
-    #     self.birth_date_edit.setStyleSheet(input_style)
-    #     self.birth_date_edit.returnPressed.connect(self.on_birth_date_enter_pressed)
-    #     form_layout.addWidget(self.birth_date_edit, 1, 5, 1, 2)
-        
-    #     # Рейтинг
-    #     label_rank = QLabel("Рейт.:")
-    #     label_rank.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_rank, 1, 7)
-    #     self.rank_edit = QLineEdit()
-    #     self.rank_edit.setText("0")
-    #     self.rank_edit.setMaximumWidth(60)
-    #     self.rank_edit.setStyleSheet(input_style)
-    #     self.rank_edit.setReadOnly(True)
-    #     form_layout.addWidget(self.rank_edit, 1, 8)
-        
-    #     # Ряд 4: Город
-    #     label_city = QLabel("Город:")
-    #     label_city.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_city, 3, 0)
-        
-    #     self.city_edit = QLineEdit()
-    #     self.city_edit.setPlaceholderText("Москва")
-    #     self.city_edit.setStyleSheet(input_style)
-    #     self.city_edit.textChanged.connect(self.on_city_text_changed)
-    #     self.city_edit.returnPressed.connect(self.on_city_enter_pressed)
-    #     form_layout.addWidget(self.city_edit, 3, 1, 1, 4)
-        
-    #     # Создаем QCompleter для города
-    #     self.city_completer = QCompleter()
-    #     self.city_completer.setCaseSensitivity(Qt.CaseInsensitive)
-    #     self.city_completer.setFilterMode(Qt.MatchStartsWith)
-    #     self.city_completer.setCompletionMode(QCompleter.PopupCompletion)
-    #     self.city_edit.setCompleter(self.city_completer)
-        
-    #     # Регион (ComboBox)
-    #     label_region = QLabel("Регион:")
-    #     label_region.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_region, 3, 5)
-        
-    #     self.region_combo = QComboBox()
-    #     self.region_combo.setStyleSheet(input_style)
-    #     self.load_regions()
-    #     self.region_combo.currentIndexChanged.connect(self.on_region_changed)
-    #     form_layout.addWidget(self.region_combo, 3, 6, 1, 4)
-        
-    #     # Ряд 5: Разряд, Тренеры, Пол
-    #     razryad_list = ["б/р", "3-юн", "2-юн", "1-юн", "3-р", "2-р", "1-р", "КМС", "МС", "МСМК"]
-    #     label_razryad = QLabel("Разряд:")
-    #     label_razryad.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_razryad, 5, 0)
-    #     self.razryad_combo = QComboBox()
-    #     self.razryad_combo.addItems(razryad_list)
-    #     self.razryad_combo.setStyleSheet(input_style)
-    #     self.razryad_combo.currentIndexChanged.connect(self.on_razryad_changed)
-    #     form_layout.addWidget(self.razryad_combo, 5, 1)
-        
-    #     label_coach = QLabel("Тренер:")
-    #     label_coach.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_coach, 5, 2)
-        
-    #     self.coach_edit = QLineEdit()
-    #     self.coach_edit.setPlaceholderText("Иванов И.И.")
-    #     self.coach_edit.setStyleSheet(input_style)
-    #     self.coach_edit.textChanged.connect(self.on_coach_text_changed)
-    #     self.coach_edit.returnPressed.connect(self.on_coach_enter_pressed)
-    #     form_layout.addWidget(self.coach_edit, 5, 3, 1, 5)
-        
-    #     # Создаем QCompleter для тренера
-    #     self.coach_completer = QCompleter()
-    #     self.coach_completer.setCaseSensitivity(Qt.CaseInsensitive)
-    #     self.coach_completer.setFilterMode(Qt.MatchStartsWith)
-    #     self.coach_completer.setCompletionMode(QCompleter.PopupCompletion)
-    #     self.coach_edit.setCompleter(self.coach_completer)
-        
-    #     label_sex = QLabel("Пол:")
-    #     label_sex.setStyleSheet("font-weight: bold; font-size: 10px;")
-    #     form_layout.addWidget(label_sex, 5, 8)
-    #     self.sex_combo = QComboBox()
-    #     self.sex_combo.addItems(["Мужской", "Женский"])
-    #     self.sex_combo.setStyleSheet(input_style)
-    #     self.sex_combo.currentIndexChanged.connect(self.on_sex_changed)
-    #     form_layout.addWidget(self.sex_combo, 5, 9)
-        
-    #     main_layout.addWidget(form_widget)
-    #     main_layout.addStretch()
-        
-    #     return tab_widget
 
     def create_participants_tab(self):
         """Вкладка участников - с поиском по спискам и автодополнением"""
