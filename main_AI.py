@@ -13855,20 +13855,15 @@ class MainWindow(QMainWindow):
         dlg.exec_()
         
     def _get_help_html(self):
-        """HTML-содержимое справки из файла help.html."""
+        """HTML-содержимое справки (из файла help.html)."""
         import os
-        help_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "help.html"
-        )
+        help_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "help.html")
         try:
             with open(help_path, "r", encoding="utf-8") as f:
                 return f.read()
         except Exception as e:
             print(f"Не удалось загрузить help.html: {e}")
-            return (
-                "<h2>Справка недоступна</h2>"
-                "<p>Файл <code>help.html</code> не найден рядом с программой.</p>"
-            )
+            return "<p>Справка недоступна</p>"
 #=====================
 
     def get_players_count_by_status(self, title_id, status=None):
@@ -15499,7 +15494,7 @@ class MainWindow(QMainWindow):
         info_layout.addWidget(self.stages_info)
         
         main_layout.addWidget(info_group)
-        main_layout.addStretch()
+
         
         # Загружаем существующие данные
         self.load_system_data()
