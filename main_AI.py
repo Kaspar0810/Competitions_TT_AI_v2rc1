@@ -10378,7 +10378,7 @@ class MainWindow(QMainWindow):
         elif age_check_result[0] == "too_old":
             QMessageBox.warning(self, "Ошибка",
                             f"Игрок превышает возрастное ограничение ({title.vozrast}).\n"
-                            f"На год соревнования ({competition_start_date.strftime('%d.%m.%Y')}) игроку должно быть не более {self.get_max_age_from_text(title.vozrast)} лет.")
+                            f"На год соревнования ({competition_start_date.strftime('%Y')}) игроку должно быть не более {self.get_max_age_from_text(title.vozrast)} лет.")
             return
 
         # Определяем статус заявки (application)
