@@ -398,6 +398,40 @@ class Plan(BaseModel):
     class Meta:
         db_table = "plans"
 
+class Players_team(BaseModel):
+    """Игрок команды (командные соревнования)."""
+    team_id       = ForeignKeyField(Team, backref='players')
+    title_id      = ForeignKeyField(Title, backref='players_team')
+
+    # ─── поля как в Player ───
+    player        = CharField(50)
+    bday          = DateField()
+    rank          = IntegerField(default=0)
+    city          = CharField(null=True)
+    region        = CharField()
+    razryad       = CharField()
+    coach_id      = ForeignKeyField(Coach, null=True)
+    patronymic_id = ForeignKeyField(Patronymic, null=True)
+    sex           = CharField(10)
+    fio           = CharField()
+    fio_city      = CharField()
+
+    class Meta:
+        db_table = "players_team"
+        order_by = "player"
+
+# def migrate_create_players_team():
+#     """Создаёт таблицу players_team, если её нет."""
+#     from models import db, Players_team
+#     try:
+#         if not Players_team.table_exists():
+#             db.create_tables([Players_team])
+#             print("migrate_create_players_team: таблица создана")
+#         else:
+#             print("migrate_create_players_team: уже есть")
+#     except Exception as e:
+#         print(f"migrate_create_players_team: {e}")
+
 # def migrate_create_plans_table():
 #     """Создаёт таблицу plans, если её нет. Идемпотентно."""
 #     from models import db
@@ -430,7 +464,7 @@ def connect_db():
     Если база не создана — не падаем «Unknown database»,
     а логируем и пробрасываем дальше, чтобы main() успел показать диалог.
     """
-    # migrate_create_plans_table()
+    # migrate_create_players_team()
     if db.is_closed():
         try:
             db.connect(reuse_if_open=True)

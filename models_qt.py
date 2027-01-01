@@ -120,63 +120,106 @@ class PlayersTableModel(QAbstractTableModel):
         if 0 <= row < len(self._data):
             return self._data[row].get('fio', '') or self._data[row].get('player', '')
         return None
-    
+
 class TeamsTableModel(QAbstractTableModel):
-    """Модель для отображения команд"""
-    
-    def __init__(self, title_id=None, parent=None):
+    HEADERS = ["№", "Команда", "Регион", "Тренер", "Рейтинг"]
+
+    def __init__(self, parent=None):
         super().__init__(parent)
         self._data = []
-        self.title_id = title_id
-        self._headers = ['ID', 'Название', 'Регион', 'Тренер', 'Сумма рейтинга']
-        self.load_data()
-    
-    def load_data(self):
-        try:
-            query = Team.select().order_by(Team.r_sum.desc())
-            if self.title_id:
-                query = query.where(Team.title_id == self.title_id)
-            self._data = list(query)
-            self.layoutChanged.emit()
-        except Exception as e:
-            print(f"Ошибка загрузки команд: {e}")
-            self._data = []
-    
-    def rowCount(self, parent=QModelIndex()):
+
+    def setData(self, data, role=None):
+        """Загружает список словарей в модель."""
+        self.beginResetModel()
+        self._data = list(data) if data else []
+        self.endResetModel()
+
+    def rowCount(self, parent=None):
         return len(self._data)
-    
-    def columnCount(self, parent=QModelIndex()):
-        return len(self._headers)
-    
+
+    def columnCount(self, parent=None):
+        return len(self.HEADERS)
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid() or role != Qt.DisplayRole:
             return None
-        
-        try:
-            team = self._data[index.row()]
-            col = index.column()
-            
-            if col == 0:
-                return str(team.id)
-            elif col == 1:
-                return team.team_name or ""
-            elif col == 2:
-                return team.region or ""
-            elif col == 3:
-                return team.coach_team or ""
-            elif col == 4:
-                return str(team.r_sum) if team.r_sum else "0"
-            
-            return ""
-        except Exception as e:
-            print(f"Ошибка получения данных команды: {e}")
-            return ""
-    
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
-        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            if section < len(self._headers):
-                return self._headers[section]
+        row = self._data[index.row()]
+        col = index.column()
+        if col == 0:
+            return index.row() + 1
+        if col == 1:
+            return row.get('team_name', '')
+        if col == 2:
+            return row.get('region', '')
+        if col == 3:
+            return row.get('coach_team', '')
+        if col == 4:
+            return row.get('r_sum', 0)
         return None
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+        if orientation == Qt.Horizontal and 0 <= section < len(self.HEADERS):
+            return self.HEADERS[section]
+        return None
+
+# class TeamsTableModel(QAbstractTableModel):
+#     """Модель для отображения команд"""
+    
+#     def __init__(self, title_id=None, parent=None):
+#         super().__init__(parent)
+#         self._data = []
+#         self.title_id = title_id
+#         self._headers = ['ID', 'Название', 'Регион', 'Тренер', 'Сумма рейтинга']
+#         self.load_data()
+    
+#     def load_data(self):
+#         try:
+#             query = Team.select().order_by(Team.r_sum.desc())
+#             if self.title_id:
+#                 query = query.where(Team.title_id == self.title_id)
+#             self._data = list(query)
+#             self.layoutChanged.emit()
+#         except Exception as e:
+#             print(f"Ошибка загрузки команд: {e}")
+#             self._data = []
+    
+#     def rowCount(self, parent=QModelIndex()):
+#         return len(self._data)
+    
+#     def columnCount(self, parent=QModelIndex()):
+#         return len(self._headers)
+    
+#     def data(self, index, role=Qt.DisplayRole):
+#         if not index.isValid() or role != Qt.DisplayRole:
+#             return None
+        
+#         try:
+#             team = self._data[index.row()]
+#             col = index.column()
+            
+#             if col == 0:
+#                 return str(team.id)
+#             elif col == 1:
+#                 return team.team_name or ""
+#             elif col == 2:
+#                 return team.region or ""
+#             elif col == 3:
+#                 return team.coach_team or ""
+#             elif col == 4:
+#                 return str(team.r_sum) if team.r_sum else "0"
+            
+#             return ""
+#         except Exception as e:
+#             print(f"Ошибка получения данных команды: {e}")
+#             return ""
+    
+#     def headerData(self, section, orientation, role=Qt.DisplayRole):
+#         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+#             if section < len(self._headers):
+#                 return self._headers[section]
+#         return None
 
 class ResultsTableModel(QAbstractTableModel):
     def __init__(self, parent=None):

@@ -46,9 +46,11 @@ from reportlab.lib.units import mm, cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import ParagraphStyle as PS
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import Color, black, blue
+
+from xml.sax.saxutils import escape
 
 from log_setup import get_log_dir, get_log_file
 from models import connect_db, close_db
@@ -58,7 +60,7 @@ from models_qt import (
 )
 from models import (Referee, GskMember, Title, Team, Players_double, Player, Referee,
                      Coach, Result, Patronymic, Region, R1_list_d, R1_list_m,
-                       R_list_d, R_list_m, Choice, System, City, Players_full,
+                       R_list_d, R_list_m, Choice, System, City, Players_full, Players_team,
                          Game_list, Delete_player, Choice_Team, Choice_double_player, Plan, db)
 
 
@@ -128,8 +130,6 @@ class MainWindow(QMainWindow):
         self._esc_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
         self._esc_shortcut.activated.connect(self._exit_fullscreen_on_esc)
 
-        
-
         # Подключение к БД
         self.db = connect_db()
 
@@ -169,7 +169,8 @@ class MainWindow(QMainWindow):
                 ],
                 "filters": ["Сортировка", "Фильтры", "Заявки"]},
             2: {"title": "Команды", "description": "Управление командами",
-                "buttons": ["➕ Добавить", "✏️ Редактировать", "🗑️ Удалить", "⭐ Рейтинг"]},
+                    "buttons": ["➕ Добавить", "✏️ Редактировать", "🗑️ Удалить",
+                                 "⭐ Рейтинг", "💾 Сохранить команду", "🧹 Очистить форму"]},
             3: {"title": "Пары", "description": "Формирование пар",
                 "buttons": []},
    
@@ -973,7 +974,7 @@ class MainWindow(QMainWindow):
             }
         """)
         self.search_results_list.setVisible(False)
-        self.search_results_list.itemClicked.connect(self.on_search_result_selected)
+        self.search_results_list.itemClicked.connect(self.on_search_result_clicked)
         right_panel_layout.addWidget(self.search_results_list)
         
         top_layout.addWidget(self.tab_widget)
@@ -1094,7 +1095,6 @@ class MainWindow(QMainWindow):
         """)
         self.teams_table_view.verticalHeader().setDefaultSectionSize(22)
         self.teams_table_view.setModel(self.teams_model)
-        
         # Таблица пар
         self.doubles_table_view = QTableView()
         self.doubles_table_view.setSelectionBehavior(QTableView.SelectRows)
@@ -1221,7 +1221,7 @@ class MainWindow(QMainWindow):
         self.tab_heights = {
             0: 570,  # Титул
             1: 180,  # Участники
-            2: 350,  # Команды
+            2: 450,  # Команды
             3: 270,  # Пары
             4: 580,  # Система
             5: 200,  # Результаты - маленькая верхняя часть для формы ввода
@@ -6076,57 +6076,660 @@ class MainWindow(QMainWindow):
         layout.addStretch()
         
         return tab_widget
-
+# ================
     def create_teams_tab(self):
-        """Вкладка команд"""
+        """Вкладка команд: groupBox с названием/регионом/тренером
+        и groupBox с участниками (до 5 игроков)."""
         tab_widget = QWidget()
         main_layout = QVBoxLayout(tab_widget)
-        main_layout.setSpacing(8)
+        main_layout.setSpacing(10)
         main_layout.setContentsMargins(10, 10, 10, 10)
-        
+
+        # ═══════════════════════════════════════════════════════════════════
+        # ПОИСК ИГРОКА В РЕЙТИНГЕ (как при добавлении участника)
+        # ═══════════════════════════════════════════════════════════════════
+        search_layout = QHBoxLayout()
+        search_layout.addWidget(QLabel("🔍 Поиск в рейтинге:"))
+        self.team_search_edit = QLineEdit()
+        self.team_search_edit.setPlaceholderText("Введите фамилию...")
+        self.team_search_edit.setStyleSheet("""
+            QLineEdit {
+                padding: 5px 8px;
+                font-size: 12px;
+                border: 1px solid #ccc;
+                border-radius: 4px;
+            }
+            QLineEdit:focus { border: 1px solid #FF9800; }
+        """)
+        self.team_search_edit.textChanged.connect(self.on_team_search_changed)
+        search_layout.addWidget(self.team_search_edit, 1)
+
+        clear_search_btn = QPushButton("✕")
+        clear_search_btn.setMaximumWidth(30)
+        clear_search_btn.clicked.connect(self.clear_team_search)
+        search_layout.addWidget(clear_search_btn)
+
+        main_layout.addLayout(search_layout)
+
         input_style = """
-            QLineEdit, QComboBox {
+            QLineEdit, QComboBox, QDateEdit {
                 max-height: 26px;
-                padding: 3px 5px;
-                font-size: 10px;
+                min-height: 24px;
+                padding: 2px 6px;
+                font-size: 12px;
                 border: 1px solid #ccc;
                 border-radius: 3px;
             }
             QLabel {
-                font-size: 10px;
+                font-size: 11px;
+                font-weight: bold;
             }
         """
-        
-        form_widget = QWidget()
-        form_layout = QFormLayout(form_widget)
-        form_layout.setSpacing(8)
-        form_layout.setContentsMargins(0, 0, 0, 0)
-        
-        self.team_name_edit = QLineEdit()
-        self.team_name_edit.setPlaceholderText("Название команды")
-        self.team_name_edit.setMaximumHeight(26)
-        self.team_name_edit.setStyleSheet(input_style)
-        form_layout.addRow("Название:", self.team_name_edit)
-        
-        self.team_region_combo = QComboBox()
-        self.team_region_combo.addItem("", None)
-        for rid, rname in self.regions_list:
-            self.team_region_combo.addItem(rname, rid)
-        self.team_region_combo.setMaximumHeight(26)
-        self.team_region_combo.setStyleSheet(input_style)
-        form_layout.addRow("Регион:", self.team_region_combo)
-        
-        self.team_coach_edit = QLineEdit()
-        self.team_coach_edit.setPlaceholderText("ФИО тренера")
-        self.team_coach_edit.setMaximumHeight(26)
-        self.team_coach_edit.setStyleSheet(input_style)
-        form_layout.addRow("Тренер:", self.team_coach_edit)
-        
-        main_layout.addWidget(form_widget)
-        main_layout.addStretch()
-        
-        return tab_widget 
 
+        # ═══════════════════════════════════════════════════════════════════
+        # GROUPBOX «КОМАНДА»
+        # ═══════════════════════════════════════════════════════════════════
+        team_group = QGroupBox("🏆 Команда")
+        team_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                font-size: 12px;
+                border: 2px solid #9C27B0;
+                border-radius: 6px;
+                margin-top: 8px;
+                padding-top: 8px;
+            }
+            QGroupBox::title {
+                color: #9C27B0;
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 6px;
+            }
+        """)
+        team_layout = QGridLayout(team_group)
+        team_layout.setSpacing(6)
+        team_layout.setContentsMargins(10, 14, 10, 10)
+
+        # Название команды
+        team_layout.addWidget(QLabel("Название команды:"), 0, 0)
+        self.team_name_edit = QLineEdit()
+        self.team_name_edit.setPlaceholderText("Введите название команды")
+        self.team_name_edit.setStyleSheet(input_style)
+        team_layout.addWidget(self.team_name_edit, 0, 1, 1, 3)
+
+        # Регион
+        team_layout.addWidget(QLabel("Регион:"), 0, 4)
+        self.team_region_combo = QComboBox()
+        self.team_region_combo.setEditable(True)
+        self.team_region_combo.setStyleSheet(input_style)
+        self.team_region_combo.setMinimumWidth(180)
+        # Заполним регионы из справочника
+        try:
+            for r in Region.select().order_by(Region.region):
+                self.team_region_combo.addItem(r.region)
+        except Exception:
+            pass
+        team_layout.addWidget(self.team_region_combo, 0, 5)
+
+        # Тренер
+        team_layout.addWidget(QLabel("Тренер:"), 1, 0)
+        self.team_coach_edit = QLineEdit()
+        self.team_coach_edit.setPlaceholderText("Фамилия И.О.")
+        self.team_coach_edit.setStyleSheet(input_style)
+        team_layout.addWidget(self.team_coach_edit, 1, 1, 1, 3)
+
+        # Рейтинг команды (только чтение)
+        team_layout.addWidget(QLabel("Сумма рейтинга:"), 1, 4)
+        self.team_rank_sum_edit = QLineEdit()
+        self.team_rank_sum_edit.setReadOnly(True)
+        self.team_rank_sum_edit.setText("0")
+        self.team_rank_sum_edit.setStyleSheet(input_style)
+        self.team_rank_sum_edit.setMaximumWidth(80)
+        team_layout.addWidget(self.team_rank_sum_edit, 1, 5)
+
+        main_layout.addWidget(team_group)
+
+        # ═══════════════════════════════════════════════════════════════════
+        # GROUPBOX «УЧАСТНИКИ КОМАНДЫ» — компактная таблица
+        # ═══════════════════════════════════════════════════════════════════
+        self.team_members_group = QGroupBox("👥 Участники команды")
+        self.team_members_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                font-size: 12px;
+                border: 2px solid #2196F3;
+                border-radius: 6px;
+                margin-top: 8px;
+                padding-top: 8px;
+            }
+            QGroupBox::title {
+                color: #2196F3;
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 6px;
+            }
+        """)
+        members_outer = QVBoxLayout(self.team_members_group)
+        members_outer.setSpacing(4)
+        members_outer.setContentsMargins(10, 14, 10, 10)
+
+        # ─── Сетка: заголовок + строки игроков ───
+        self.team_members_grid = QGridLayout()
+        self.team_members_grid.setSpacing(4)
+        self.team_members_grid.setContentsMargins(0, 0, 0, 0)
+
+        # Заголовки колонок
+        header_style = (
+            "font-size: 10px; font-weight: bold; color: #333; "
+            "padding: 2px; background-color: #E3F2FD; border-radius: 3px;"
+        )
+        headers = ["№", "ФИО", "Дата рожд.", "Разряд",
+                "Рейтинг", "Город", "Тренер"]
+        for col, text in enumerate(headers):
+            lbl = QLabel(text)
+            lbl.setStyleSheet(header_style)
+            lbl.setAlignment(Qt.AlignCenter)
+            self.team_members_grid.addWidget(lbl, 0, col)
+
+        # Список виджетов игроков (по строкам)
+        self.team_player_widgets = []
+
+        # Добавляем 3 игрока по умолчанию
+        for i in range(3):
+            self._add_team_player_row(i + 1)
+
+        members_outer.addLayout(self.team_members_grid)
+
+        # ─── Кнопки управления ───
+        btn_row = QHBoxLayout()
+        add_player_btn = QPushButton("➕ Добавить игрока")
+        add_player_btn.setStyleSheet(
+            "background:#4CAF50; color:white; padding:6px 12px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        add_player_btn.clicked.connect(self._add_team_player_row_clicked)
+        btn_row.addWidget(add_player_btn)
+
+        self.remove_last_player_btn = QPushButton("➖ Удалить последнего")
+        self.remove_last_player_btn.setStyleSheet(
+            "background:#f44336; color:white; padding:6px 12px; "
+            "font-weight:bold; border-radius:4px;"
+        )
+        self.remove_last_player_btn.clicked.connect(self._remove_last_team_player)
+        btn_row.addWidget(self.remove_last_player_btn)
+        btn_row.addStretch()
+
+        self.team_player_count_label = QLabel("Игроков: 3 из 5")
+        self.team_player_count_label.setStyleSheet(
+            "font-size: 11px; color:#666;"
+        )
+        btn_row.addWidget(self.team_player_count_label)
+
+        members_outer.addLayout(btn_row)
+        main_layout.addWidget(self.team_members_group)
+ 
+        # Обновляем счётчик
+        self._update_team_player_count()
+        return tab_widget
+    
+    def _on_team_double_clicked(self, index):
+        """Двойной клик по строке таблицы команд — редактирование."""
+        self.edit_team()
+
+    def on_team_search_changed(self, text):
+        """Поиск игроков в рейтинге по первым буквам фамилии."""
+        if not hasattr(self, 'search_results_list'):
+            return
+
+        self.search_results_list.clear()
+        query = (text or "").strip()
+
+        if not query:
+            return
+
+        # ─── Пол = текущий (или man по умолчанию) ───
+        sex = self.current_sex or "man"
+
+        # ─── Ищем в R_list_m / R_list_d (текущий рейтинг) ───
+        try:
+            if sex == "man":
+                records = R_list_m.select().where(
+                    R_list_m.r_fname.startswith(query)
+                ).order_by(R_list_m.r_list.desc()).limit(50)
+            else:
+                records = R_list_d.select().where(
+                    R_list_d.r_fname.startswith(query)
+                ).order_by(R_list_d.r_list.desc()).limit(50)
+        except Exception as e:
+            print(f"on_team_search_changed: {e}")
+            records = []
+
+        # ─── Если в текущем рейтинге нет — ищем в январском ───
+        if not records:
+            try:
+                if sex == "man":
+                    records = R1_list_m.select().where(
+                        R1_list_m.r1_fname.startswith(query)
+                    ).order_by(R1_list_m.r1_list.desc()).limit(50)
+                else:
+                    records = R1_list_d.select().where(
+                        R1_list_d.r1_fname.startswith(query)
+                    ).order_by(R1_list_d.r1_list.desc()).limit(50)
+            except Exception as e:
+                print(f"on_team_search_changed (январский): {e}")
+                records = []
+
+        # ─── Заполняем список ───
+        for rec in records:
+            # Поля могут называться по-разному в R_list_* / R1_list_*
+            if hasattr(rec, 'r_fname'):
+                fio = rec.r_fname
+                bday = rec.r_bithday
+                city = rec.r_city or ""
+                region = rec.r_region or ""
+                rating = rec.r_list
+            else:
+                fio = rec.r1_fname
+                bday = rec.r1_bithday
+                city = rec.r1_city or ""
+                region = rec.r1_region or ""
+                rating = rec.r1_list
+
+            # Формат отображения
+            item_text = f"{fio} |{bday} |{rating} |{city or region}"
+            item = QListWidgetItem(item_text)
+            item.setData(Qt.UserRole, {
+                "fio": fio,
+                "bday": bday,
+                "city": city,
+                "region": region,
+                "rating": rating,
+                'sex': sex,          # ← 'man' или 'woman'
+            })
+            self.search_results_list.addItem(item)
+
+        if self.search_results_list.count() == 0:
+            item = QListWidgetItem("Ничего не найдено")
+            item.setFlags(Qt.NoItemFlags)
+            self.search_results_list.addItem(item)
+
+    def clear_team_search(self):
+        """Очищает поле поиска и список результатов."""
+        if hasattr(self, 'team_search_edit'):
+            self.team_search_edit.clear()
+        if hasattr(self, 'search_results_list'):
+            self.search_results_list.clear()
+   
+    def _add_team_player_row(self, idx):
+        """Добавляет строку полей игрока (idx = 1..5) в общую сетку."""
+        if idx > 5:
+            return
+
+        row = idx  # строка в grid (0 — заголовки)
+
+        input_style = """
+            QLineEdit, QComboBox {
+                max-height: 26px;
+                min-height: 22px;
+                padding: 2px 4px;
+                font-size: 11px;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+            }
+        """
+
+        # ─── № ───
+        num_label = QLabel(str(idx))
+        num_label.setAlignment(Qt.AlignCenter)
+        num_label.setStyleSheet(
+            "font-size: 11px; font-weight: bold; color: #2196F3;"
+        )
+        self.team_members_grid.addWidget(num_label, row, 0)
+
+        # ─── ФИО ───
+        fio_edit = QLineEdit()
+        fio_edit.setPlaceholderText("Фамилия И.О.")
+        fio_edit.setStyleSheet(input_style)
+        fio_edit.setMinimumWidth(160)
+        self.team_members_grid.addWidget(fio_edit, row, 1)
+
+        # ─── Дата рождения ───
+        bday_edit = QLineEdit()
+        bday_edit.setInputMask("99.99.9999")
+        bday_edit.setPlaceholderText("ДД.ММ.ГГГГ")
+        bday_edit.setStyleSheet(input_style)
+        bday_edit.setMaximumWidth(90)
+        self.team_members_grid.addWidget(bday_edit, row, 2)
+
+        # ─── Разряд ───
+        razryad_combo = QComboBox()
+        razryad_combo.addItems(
+            ["б/р", "3-юн", "2-юн", "1-юн", "3-р", "2-р", "1-р",
+            "КМС", "МС", "МСМК"]
+        )
+        razryad_combo.setStyleSheet(input_style)
+        razryad_combo.setMaximumWidth(70)
+        self.team_members_grid.addWidget(razryad_combo, row, 3)
+
+        # ─── Рейтинг ───
+        rank_edit = QLineEdit()
+        rank_edit.setText("0")
+        rank_edit.setStyleSheet(input_style)
+        rank_edit.setMaximumWidth(60)
+        self.team_members_grid.addWidget(rank_edit, row, 4)
+
+        # ─── Город ───
+        city_edit = QLineEdit()
+        city_edit.setPlaceholderText("Город")
+        city_edit.setStyleSheet(input_style)
+        city_edit.setMinimumWidth(120)
+        self.team_members_grid.addWidget(city_edit, row, 5)
+
+        # ─── Тренер ───
+        coach_edit = QLineEdit()
+        coach_edit.setPlaceholderText("Фамилия И.О.")
+        coach_edit.setStyleSheet(input_style)
+        coach_edit.setMinimumWidth(140)
+        self.team_members_grid.addWidget(coach_edit, row, 6)
+
+        # Сохраняем ссылки на виджеты
+        self.team_player_widgets.append({
+            "row": row,
+            "num": num_label,     # ← добавить
+            "fio": fio_edit,
+            "bday": bday_edit,
+            "razryad": razryad_combo,
+            "rank": rank_edit,
+            "city": city_edit,
+            "coach": coach_edit,
+        })
+
+        self._update_team_player_count()
+
+    def _add_team_player_row_clicked(self):
+        """Нажатие «Добавить игрока»."""
+        current = len(self.team_player_widgets)
+        if current >= 5:
+            QMessageBox.information(
+                self, "Лимит",
+                "В команде может быть не более 5 игроков."
+            )
+            return
+        self._add_team_player_row(current + 1)
+
+    def on_search_result_clicked(self, item):
+        """Диспетчер: по активной вкладке."""
+        try:
+            current_tab = self.tab_widget.currentIndex()
+        except Exception:
+            current_tab = -1
+
+        if current_tab == 2:   # Команды
+            self.on_team_search_result_selected(item)
+        else:                  # Участники
+            self.on_search_result_selected(item)
+
+    def _remove_last_team_player(self):
+        """Удаляет последнюю строку игрока из сетки."""
+        if len(self.team_player_widgets) <= 3:
+            QMessageBox.information(
+                self, "Лимит",
+                "Минимум 3 игрока в команде."
+            )
+            return
+
+        w = self.team_player_widgets.pop()
+
+        for key in ("num", "fio", "bday", "razryad", "rank", "city", "coach"):
+            widget = w.get(key)
+            if widget:
+                self.team_members_grid.removeWidget(widget)
+                widget.setParent(None)
+                widget.deleteLater()
+
+        # Удаляем и номер-ячейку (QLabel с номером строки) —
+        # она лежит в колонке 0 этой строки
+        # Проще — удалить весь ряд:
+        # (уже удалено через removeWidget для всех полей)
+
+        self._update_team_player_count()
+
+    def _update_team_player_count(self):
+        """Обновляет счётчик «Игроков: N из 5»."""
+        n = len(self.team_player_widgets)
+        if hasattr(self, 'team_player_count_label'):
+            self.team_player_count_label.setText(f"Игроков: {n} из 5")
+        if hasattr(self, 'remove_last_player_btn'):
+            self.remove_last_player_btn.setEnabled(n > 3)
+
+    def save_team_from_form(self):
+        """Сохраняет команду из формы (Team + Players_team)."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала выберите соревнование")
+            return
+
+        team_name = self.team_name_edit.text().strip()
+        if not team_name:
+            QMessageBox.warning(self, "Ошибка", "Введите название команды")
+            return
+
+        region = self.team_region_combo.currentText().strip()
+        coach_team = self.team_coach_edit.text().strip()
+
+        try:
+            with db.atomic():
+                # ─── 1. Создаём или обновляем команду ───
+                editing_team_id = getattr(self, 'editing_team_id', None)
+
+                if editing_team_id:
+                    team = Team.get_or_none(Team.id == editing_team_id)
+                    if not team:
+                        QMessageBox.warning(self, "Ошибка",
+                                            "Команда не найдена в БД")
+                        return
+                    team.team_name = team_name
+                    team.region = region
+                    team.coach_team = coach_team
+                    team.save()
+                else:
+                    team = Team.create(
+                        title_id=self.current_title_id,
+                        team_name=team_name,
+                        region=region,
+                        coach_team=coach_team,
+                        r_sum=0,
+                        team_sex=self.current_sex or "man",
+                    )
+
+                # ─── 2. Удаляем старых игроков команды (если обновление) ───
+                Players_team.delete().where(
+                    Players_team.team_id == team.id
+                ).execute()
+
+                # ─── 3. Записываем игроков ───
+                player_ids = []
+                player_ranks = []
+
+                for idx, w in enumerate(self.team_player_widgets, 1):
+                    fio = w["fio"].text().strip()
+                    if not fio:
+                        continue
+
+                    bday = self.parse_birth_date(w["bday"].text())
+                    razryad = w["razryad"].currentText()
+                    rank_text = w["rank"].text().strip()
+                    city = w["city"].text().strip()
+                    coach_name = w["coach"].text().strip()
+
+                    try:
+                        rank = int(rank_text) if rank_text else 0
+                    except ValueError:
+                        rank = 0
+                    player_ranks.append(rank)
+
+                    # ─── Отчество: ищем в Patronymic по тексту? ───
+                    # ФИО в поле — «Фамилия Имя Отчество».
+                    # patronymic_id можно оставить None (или попытаться найти)
+                    patronymic_id = None
+                    try:
+                        parts = fio.split()
+                        if len(parts) >= 3:
+                            pat_name = parts[2]
+                            pat_obj = Patronymic.get_or_none(
+                                Patronymic.patronymic == pat_name
+                            )
+                            if pat_obj:
+                                patronymic_id = pat_obj.id
+                    except Exception:
+                        pass
+
+                    # ─── Тренер: ищем в Coach по имени ───
+                    coach_id = None
+                    if coach_name:
+                        coach_obj, _ = Coach.get_or_create(coach=coach_name)
+                        coach_id = coach_obj.id
+
+                    # ─── Записываем игрока в Players_team ───
+                    Players_team.create(
+                        team_id=team.id,
+                        title_id=self.current_title_id,
+                        player=fio,
+                        fio=fio,
+                        fio_city=f"{fio}/{city}" if city else fio,
+                        bday=bday or date(2000, 1, 1),
+                        rank=rank,
+                        city=city,
+                        region=region,
+                        razryad=razryad,
+                        coach_id=coach_id,
+                        patronymic_id=patronymic_id,
+                        sex=self.current_sex or "man",
+                    )
+
+                    # ─── Также добавляем в Player, если игрока там ещё нет ───
+                    # (нужно для общего списка участников / рейтинга)
+                    existing_player = Player.get_or_none(
+                        (Player.title_id == self.current_title_id) &
+                        (Player.fio == fio)
+                    )
+                    if existing_player:
+                        player_obj = existing_player
+                    else:
+                        try:
+                            player_obj = Player.create(
+                                title_id=self.current_title_id,
+                                player=fio,
+                                fio=fio,
+                                fio_city=f"{fio}/{city}" if city else fio,
+                                bday=bday or date(2000, 1, 1),
+                                rank=rank,
+                                city=city,
+                                region=region,
+                                razryad=razryad,
+                                coach_id=coach_id,
+                                patronymic_id=patronymic_id,
+                                sex=self.current_sex or "man",
+                                application="основная",
+                                comment="",
+                                pay_rejting="",
+                                mesto=0,
+                                only_pairs=False,
+                            )
+                        except Exception as e:
+                            print(f"Не удалось создать Player {fio}: {e}")
+                            player_obj = None
+
+                    if player_obj:
+                        player_ids.append(player_obj.id)
+
+                # ─── 4. Обновляем поля команды: id_pl1..id_pl5 и r_pl1..r_pl5 ───
+                for i in range(5):
+                    field_id = f"id_pl{i+1}"
+                    field_r = f"r_pl{i+1}"
+                    if i < len(player_ids):
+                        pid = player_ids[i]
+                        pl = Player.get_or_none(Player.id == pid)
+                        setattr(team, field_id, pid)
+                        setattr(team, field_r, pl.rank if pl else 0)
+                    else:
+                        setattr(team, field_id, None)
+                        setattr(team, field_r, 0)
+
+                # ─── Сумма рейтинга = 3 наибольших ───
+                top3 = sorted(player_ranks, reverse=True)[:3]
+                total_rank = sum(top3)
+
+            # ─── Обновляем сумму рейтинга в форме ───
+            self.team_rank_sum_edit.setText(str(total_rank))
+
+            # ─── Обновляем таблицу команд ───
+            self.load_teams_for_title()
+# ==================================
+            was_editing = bool(getattr(self, 'editing_team_id', None))
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Команда «{team_name}» "
+                f"{'обновлена' if was_editing else 'сохранена'}.\n"
+                f"Игроков: {len(player_ids)}"
+            )
+
+            # ─── Сброс режима редактирования ───
+            if hasattr(self, 'editing_team_id'):
+                self.editing_team_id = None
+            self._update_team_save_button_text(False)
+            if was_editing:
+                self.clear_team_form()
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось сохранить команду: {e}")
+
+    def clear_team_form(self):
+        self.team_name_edit.clear()
+        self.team_coach_edit.clear()
+        self.team_rank_sum_edit.setText("0")
+        if self.team_region_combo.count() > 0:
+            self.team_region_combo.setCurrentIndex(0)
+
+        # Очищаем поля 3 стандартных строк
+        for w in self.team_player_widgets:
+            w["fio"].clear()
+            w["bday"].clear()
+            w["rank"].setText("0")
+            w["city"].clear()
+            w["coach"].clear()
+            w["razryad"].setCurrentIndex(0)
+
+        # Удаляем лишние строки (если > 3)
+        self._clear_team_player_rows()
+
+        self._update_team_player_count()
+        if hasattr(self, 'editing_team_id'):
+            self.editing_team_id = None
+
+    def _clear_team_player_rows(self):
+        """Удаляет все строки игроков из формы (оставляет 3 пустых)."""
+        while len(self.team_player_widgets) > 3:
+            w = self.team_player_widgets.pop()
+            # удаляем виджеты из сетки
+            for key in ("num", "fio", "bday", "razryad", "rank", "city", "coach"):
+                widget = w.get(key)
+                if widget:
+                    try:
+                        self.team_members_grid.removeWidget(widget)
+                    except Exception:
+                        pass
+                    widget.setParent(None)
+                    widget.deleteLater()
+            # если есть общий контейнер
+            widget = w.get("widget")
+            if widget:
+                widget.setParent(None)
+                widget.deleteLater()
+# ===============================================
     def load_schedule_matches(self, stage_name):
         self.schedule_table.setRowCount(0)
 
@@ -8988,8 +9591,11 @@ class MainWindow(QMainWindow):
             if self.current_title_id:
                 self.load_teams_for_title()
 
-            # отображение заголовка и информации в QListWidget
+            # ─── NEW: поиск игроков в рейтинге ───
             self.change_label_ListWidget(index)
+            self.search_results_list.clear()
+            if hasattr(self, 'team_search_edit'):
+                self.team_search_edit.clear()
             # скрываем фильтр соревнований      
             self.filters_widget.setVisible(False)
         elif index == 3:  # Пары
@@ -9351,7 +9957,21 @@ class MainWindow(QMainWindow):
             self.list_widget.setVisible(False)
             # открываем List_Wiget соревнования
             self.search_results_list.setVisible(True)
-        elif index == 0 or index == 2 or index == 3 or index == 4 or index == 5 or index == 7:
+        if index == 2:  # Команды
+            self.competitions_label.setText("🔍 Поиск игроков в рейтинге")
+            self.competitions_label.setStyleSheet("""
+                background-color: #FF9800;
+                color: white;
+                padding: 6px;
+                font-weight: bold;
+                font-size: 11px;
+                border-radius: 3px;
+            """)
+            self.search_label.setVisible(False)
+            self.list_widget.setVisible(False)
+            self.search_results_list.setVisible(True)
+            return
+        elif index == 0 or index == 3 or index == 4 or index == 5 or index == 7:
             # скрываем заголовок прошедшие соревнования
             self.competitions_label.setVisible(True)
             # показываем заголовок поиск спортсменов
@@ -10096,19 +10716,21 @@ class MainWindow(QMainWindow):
                         if btn_text == "➕ Добавить":
                             btn.clicked.connect(self.add_team)
                         elif btn_text == "✏️ Редактировать":
-                            btn.clicked.connect(self.edit_team)
+                            btn.clicked.connect(self.edit_team)                            
                         elif btn_text == "🗑️ Удалить":
                             btn.clicked.connect(self.delete_team)
                         elif btn_text == "⭐ Рейтинг":
                             btn.clicked.connect(self.show_team_rating)
+                        elif btn_text == "💾 Сохранить команду":
+                            btn.clicked.connect(self.save_team_from_form)
+                        elif btn_text == "🧹 Очистить форму":
+                            btn.clicked.connect(self.clear_team_form)
                     elif tab_index == 3:  # Пары
                         self.action_title.setText("🔧 Пары")
                         self.action_description.setText("Управление парами игроков")
 
                         if btn_text == "🎲 Создать":
                             btn.clicked.connect(self.generate_pairs)
-                        # elif btn_text == "🔄 Разбить":
-                        #     btn.clicked.connect(self.break_pairs)
                         elif btn_text == "📊 Посев":
                             btn.clicked.connect(self.seeding_pairs)
                         elif btn_text == "🗑️ Удалить пару":
@@ -10116,9 +10738,7 @@ class MainWindow(QMainWindow):
                         elif btn_text == "🗑️ Очистить форму":
                             btn.clicked.connect(self.clear_doubles_form)
                         elif btn_text == "📊 Сортировать по рейтингу":
-                            btn.clicked.connect(self.sort_doubles_by_rating)
-
-        
+                            btn.clicked.connect(self.sort_doubles_by_rating)    
                     elif tab_index == 5:  # Результаты
                         if btn_text == "🎯 Выбрать этап":
                             btn.clicked.connect(self.select_stage_for_results)
@@ -11173,10 +11793,6 @@ class MainWindow(QMainWindow):
         plan_menu.addAction(view_plan_action)
 
         print_menu.addSeparator()
-
-        # prize_list_action = QAction("🏅 Призовая ведомость", self)
-        # prize_list_action.triggered.connect(self.print_prize_list)
-        # print_menu.addAction(prize_list_action)
         prize_menu = print_menu.addMenu("🏅 Призовая ведомость")
 
         prize_filled_action = QAction("Заполненная", self)
@@ -11238,12 +11854,17 @@ class MainWindow(QMainWindow):
         participants_list_action.triggered.connect(self.export_participants_to_pdf)
         view_menu.addAction(participants_list_action)
 
+        teams_list_action = QAction("📋 Список команд", self)
+        teams_list_action.triggered.connect(self.export_teams_list_pdf)
+        view_menu.addAction(teams_list_action)
+
         # Список регионов
         self.regions_action = QAction("📋 Список регионов", self)
         self.regions_action.triggered.connect(self.export_regions_to_pdf)
         view_menu.addAction(self.regions_action)
 
-        # view_menu.addSeparator()
+        view_menu.addSeparator()
+
         podium_action = QAction("🏆 Список призеров", self)
         podium_action.triggered.connect(self.print_podium_list)
         view_menu.addAction(podium_action)
@@ -12267,9 +12888,9 @@ class MainWindow(QMainWindow):
             
             # Устанавливаем дату рождения
             birth_date = None
-            if data['birthday']:
-                if isinstance(data['birthday'], date):
-                    birth_date = data['birthday']
+            if data['bday']:
+                if isinstance(data['bday'], date):
+                    birth_date = data['bday']
                     self.birth_date_edit.setText(birth_date.strftime("%d.%m.%Y"))
                 elif isinstance(data['birthday'], str):
                     try:
@@ -12376,6 +12997,70 @@ class MainWindow(QMainWindow):
             
             # Устанавливаем фокус на поле "Отчество"
             self.patronymic_edit.setFocus()
+
+    # def on_search_result_selected(self, item):
+    #     """Клик по результату поиска в рейтинге — заполняет форму участника."""
+    #     try:
+    #         data = item.data(Qt.UserRole)
+    #         if not data:
+    #             return
+
+    #         fio = data.get('fio') or ''
+    #         bday = data.get('birthday') or data.get('bday')
+    #         city = data.get('city') or ''
+    #         region = data.get('region') or ''
+    #         rating = data.get('rating') or 0
+
+    #         # ─── Пол ───
+    #         data_sex = data.get('sex') or self.current_sex or 'man'
+    #         player_sex = 'man' if data_sex == 'man' else 'woman'
+
+    #         # ─── Заполняем форму ───
+    #         self.fio_edit.setText(fio)
+
+    #         # Дата рождения
+    #         if bday:
+    #             try:
+    #                 if hasattr(bday, 'strftime'):
+    #                     bday_str = bday.strftime("%d.%m.%Y")
+    #                 else:
+    #                     bday_str = str(bday)
+    #                 self.birth_date_edit.setText(bday_str)
+    #             except Exception as e:
+    #                 print(f"birth_date_edit: {e}")
+
+    #         # Город
+    #         if city:
+    #             try:
+    #                 self.city_edit.setText(city)
+    #             except Exception as e:
+    #                 print(f"city_edit: {e}")
+
+    #         # Регион
+    #         if region:
+    #             try:
+    #                 idx = self.region_combo.findText(region)
+    #                 if idx >= 0:
+    #                     self.region_combo.setCurrentIndex(idx)
+    #             except Exception as e:
+    #                 print(f"region_combo: {e}")
+
+    #         # Рейтинг
+    #         try:
+    #             self.rank_edit.setText(str(rating))
+    #         except Exception as e:
+    #             print(f"rank_edit: {e}")
+
+    #         # Пол
+    #         try:
+    #             self.sex_combo.setCurrentIndex(0 if player_sex == 'man' else 1)
+    #         except Exception as e:
+    #             print(f"sex_combo: {e}")
+
+    #     except Exception as e:
+    #         print(f"[on_search_result_selected] {e}")
+    #         import traceback
+    #         traceback.print_exc()
 
     def _reset_search_label(self):
         """Сброс заголовка поиска"""
@@ -12762,9 +13447,8 @@ class MainWindow(QMainWindow):
             self.comp_mesto_label.setText(title.mesto)
             self.comp_referee_label = (f"{referee_name}/{referee_city}"
                                         if referee_city else referee_name)
-            # self.comp_referee_label.setText(referee_name or "-")
+
             self.comp_referee_category_label.setText(title.kat_ref)
-            # self.comp_secretary_label.setText(secretary_name or "-")
             self.comp_secretary_label = (f"{secretary_name}/{secretary_city}"
                    if secretary_city else secretary_name)
             self.comp_secretary_category_label.setText(title.kat_sec)
@@ -12772,17 +13456,83 @@ class MainWindow(QMainWindow):
             # Обновляем список годов и соревнований
             self.load_years_from_titles()
             self.filter_competitions()
+        # =================    
+            # # Переключаемся на вкладку Участники
+            # self.tab_widget.setCurrentIndex(1)
             
-            # Переключаемся на вкладку Участники
-            self.tab_widget.setCurrentIndex(1)
+            # # Загружаем участников
+            # self.load_participants_for_title()
             
-            # Загружаем участников
-            self.load_participants_for_title()
-            
-            # АКТИВИРУЕМ ПОЛЕ ПОИСКА СПОРТСМЕНА
-            self.fio_edit.setEnabled(True)
-            self.fio_edit.setFocus()
-            
+            # # АКТИВИРУЕМ ПОЛЕ ПОИСКА СПОРТСМЕНА
+            # self.fio_edit.setEnabled(True)
+            # self.fio_edit.setFocus()
+            # ─── Определяем тип соревнования ───
+            vid_turnira = (title.vid_turnira or "").strip().lower()
+            is_team_comp = "команд" in vid_turnira
+
+            if is_team_comp:
+                self.tab_widget.setCurrentIndex(2)
+                self.load_teams_for_title()
+                # ─── Активируем вкладку «Команды» в Title.tab_enabled ───
+                try:
+                    tabs = (title.tab_enabled or "").split()
+                    if "Команды" not in tabs:
+                        tabs.append("Команды")
+                        title.tab_enabled = " ".join(tabs)
+                        title.save()
+                        self.update_tabs_enabled()
+                except Exception as e:
+                    print(f"Ошибка обновления tab_enabled: {e}")
+                # self.update_tabs_enabled()
+            else:
+                self.tab_widget.setCurrentIndex(1)
+                self.load_participants_for_title()
+                self.fio_edit.setEnabled(True)
+                self.fio_edit.setFocus()
+
+            # if is_team_comp:
+            #     # ─── Командные соревнования ───
+
+            #     try:
+
+            #         # Создаём команду-заглушку с названием соревнования
+            #         # team_name = f"{title.name} (команда)"
+            #         # team_sex = self.current_sex or "man"
+
+            #         # existing_team = Team.get_or_none(
+            #         #     (Team.title_id == self.current_title_id) &
+            #         #     (Team.team_sex == team_sex)
+            #         # )
+            #         # if not existing_team:
+            #         #     Team.create(
+            #         #         title_id=self.current_title_id,
+            #         #         team_name=team_name,
+            #         #         region="",
+            #         #         coach_team="",
+            #         #         r_sum=0,
+            #         #         team_sex=team_sex,
+            #         #     )
+            #         #     print(f"Создана команда: {team_name}")
+
+            #         # Переключаемся на вкладку «Команды» (индекс 2)
+            #         self.tab_widget.setCurrentIndex(2)
+            #         # Загружаем команды
+            #         self.load_teams_for_title()
+            #     except Exception as e:
+            #         print(f"Ошибка создания команды: {e}")
+            # else:
+            #     # ─── Личные соревнования ───
+            #     # Переключаемся на вкладку Участники
+            #     self.tab_widget.setCurrentIndex(1)
+                
+            #     # Загружаем участников
+            #     self.load_participants_for_title()
+                
+            #     # АКТИВИРУЕМ ПОЛЕ ПОИСКА СПОРТСМЕНА
+            #     self.fio_edit.setEnabled(True)
+            #     self.fio_edit.setFocus()
+
+        # ===============    
             QMessageBox.information(self, "Успех", 
                                 f"✅ Соревнование '{name}' сохранено!\n"
                                 f"🏆 Тип: {title.vid_turnira}\n"
@@ -13682,9 +14432,6 @@ class MainWindow(QMainWindow):
 
     def add_team(self):
         QMessageBox.information(self, "Добавление", "Добавление команды")
-
-    def edit_team(self):
-        QMessageBox.information(self, "Редактирование", "Редактирование команды")
 
     def delete_team(self):
         QMessageBox.information(self, "Удаление", "Удаление команды")
@@ -36470,6 +37217,651 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Ошибка",
                                 f"Не удалось создать ведомость: {e}")
 
+
+    def on_team_search_result_selected(self, item):
+        """Клик по результату поиска на вкладке «Команды» —
+        заполняет первую свободную строку игрока в форме команды.
+
+        Поиск данных:
+        1) Players_full (справочник) — приоритет
+        2) Player (участники соревнования) — если нет в справочнике
+        3) иначе — предложить заполнить вручную
+        """
+        try:
+            data = item.data(Qt.UserRole)
+            if not data:
+                return
+
+            fio = data.get('fio') or ''
+            bday = data.get('birthday') or data.get('bday')
+            city = data.get('city') or ''
+            region = data.get('region') or ''
+            rating = data.get('rating') or 0
+
+            patronymic = data.get('patronymic') or ''
+            razryad = data.get('razryad') or ''
+            coach_name = data.get('coach') or ''
+
+            # ═══════════════════════════════════════════════════════════════════
+            # 1) Ищем в Players_full (справочник) — приоритет
+            # ═══════════════════════════════════════════════════════════════════
+            pf_obj = None
+            try:
+                if fio:
+                    pf_obj = Players_full.get_or_none(
+                        Players_full.player == fio
+                    )
+                    if not pf_obj:
+                        # по частичному совпадению (первое слово)
+                        surname = fio.split()[0] if fio.split() else fio
+                        pf_obj = (Players_full
+                                .select()
+                                .where(Players_full.player.startswith(surname))
+                                .first())
+            except Exception as e:
+                print(f"on_team_search_result_selected: Players_full: {e}")
+
+            # ═══════════════════════════════════════════════════════════════════
+            # 2) Ищем в Player (участники соревнования)
+            # ═══════════════════════════════════════════════════════════════════
+            pl_obj = None
+            if not pf_obj:
+                try:
+                    if self.current_title_id and fio:
+                        pl_obj = Player.get_or_none(
+                            (Player.title_id == self.current_title_id) &
+                            ((Player.fio == fio) | (Player.player == fio))
+                        )
+                        if not pl_obj:
+                            surname = fio.split()[0] if fio.split() else fio
+                            pl_obj = (Player
+                                    .select()
+                                    .where(
+                                        (Player.title_id == self.current_title_id) &
+                                        (Player.player.startswith(surname))
+                                    )
+                                    .first())
+                except Exception as e:
+                    print(f"on_team_search_result_selected: Player: {e}")
+
+            # ═══════════════════════════════════════════════════════════════════
+            # Обогащение из найденной записи
+            # ═══════════════════════════════════════════════════════════════════
+            source_obj = pf_obj or pl_obj
+
+            if source_obj:
+                # Отчество
+                if not patronymic and getattr(source_obj, 'patronymic_id', None):
+                    try:
+                        pat = Patronymic.get_or_none(
+                            Patronymic.id == source_obj.patronymic_id
+                        )
+                        if pat:
+                            patronymic = pat.patronymic or ''
+                    except Exception:
+                        pass
+
+                # Разряд
+                if not razryad:
+                    razryad = getattr(source_obj, 'razryad', '') or ''
+
+                # Тренер — из Coach по coach_id
+                if not coach_name and getattr(source_obj, 'coach_id', None):
+                    try:
+                        coach = Coach.get_or_none(
+                            Coach.id == source_obj.coach_id
+                        )
+                        if coach:
+                            coach_name = coach.coach or ''
+                    except Exception:
+                        pass
+
+                # Город
+                if not city:
+                    city = getattr(source_obj, 'city', '') or ''
+
+                # Дата рождения
+                if not bday:
+                    bday = getattr(source_obj, 'bday', None)
+
+                # Регион (если не пришёл из рейтинга)
+                if not region:
+                    region = getattr(source_obj, 'region', '') or ''
+
+                # Рейтинг — если в data не пришёл, но есть в Player
+                if not rating and hasattr(source_obj, 'rank'):
+                    rating = source_obj.rank or 0
+
+            # ═══════════════════════════════════════════════════════════════════
+            # 3) Если разряд/тренер всё ещё пустые — предложить заполнить вручную
+            # ═══════════════════════════════════════════════════════════════════
+            manual_needed = False
+            missing_fields = []
+
+            if not razryad:
+                missing_fields.append("разряд")
+                manual_needed = True
+
+            if not coach_name:
+                missing_fields.append("тренер")
+                manual_needed = True
+
+            if manual_needed:
+                # Предупреждаем пользователя, но НЕ блокируем заполнение строки
+                QMessageBox.information(
+                    self, "Данные не найдены",
+                    f"Игрок «{fio}» не найден в справочнике Players_full "
+                    f"и в участниках соревнования (или у него не заполнены "
+                    f"поля).\n\n"
+                    f"Не найдены: {', '.join(missing_fields)}.\n\n"
+                    f"Заполните эти поля вручную в форме команды."
+                )
+
+            # ─── Полное ФИО с отчеством ───
+            fio_full = fio
+            if patronymic and patronymic not in fio_full:
+                fio_full = f"{fio} {patronymic}".strip()
+
+            # ═══════════════════════════════════════════════════════════════════
+            # Ищем свободную строку игрока
+            # ═══════════════════════════════════════════════════════════════════
+            target_w = None
+            for w in self.team_player_widgets:
+                if not w['fio'].text().strip():
+                    target_w = w
+                    break
+
+            if target_w is None:
+                if len(self.team_player_widgets) < 5:
+                    self._add_team_player_row(len(self.team_player_widgets) + 1)
+                    target_w = self.team_player_widgets[-1]
+                else:
+                    QMessageBox.information(
+                        self, "Лимит",
+                        "Все 5 строк заняты — очистите одну или удалите последнюю."
+                    )
+                    return
+
+            # ═══════════════════════════════════════════════════════════════════
+            # Заполняем поля строки
+            # ═══════════════════════════════════════════════════════════════════
+            target_w['fio'].setText(fio_full)
+
+            if bday:
+                try:
+                    if hasattr(bday, 'strftime'):
+                        bday_str = bday.strftime("%d.%m.%Y")
+                    else:
+                        bday_str = str(bday)
+                    target_w['bday'].setText(bday_str)
+                except Exception as e:
+                    print(f"on_team_search_result_selected: bday: {e}")
+
+            target_w['city'].setText(city or region or "")
+            target_w['rank'].setText(str(rating))
+
+            # Разряд
+            if razryad:
+                idx = target_w['razryad'].findText(razryad)
+                if idx >= 0:
+                    target_w['razryad'].setCurrentIndex(idx)
+
+            # Тренер
+            if coach_name:
+                target_w['coach'].setText(coach_name)
+
+            self.team_search_edit.clear()
+       
+        except Exception as e:
+            print(f"[on_team_search_result_selected] {e}")
+            import traceback
+            traceback.print_exc()
+# ===========================
+    def export_teams_list_pdf(self):
+        """Печать списка команд (PDF): заголовок, команда + рейтинг (одна строка),
+        игроки, тренер-представитель. Компактный вид, перенос тренеров."""
+        if not self.current_title_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала выберите соревнование")
+            return
+
+        try:
+            from reportlab.platypus import (
+                SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+            )
+
+            title = Title.get_by_id(self.current_title_id)
+
+            sex = self.current_sex or "man"
+            teams = list(
+                Team.select().where(
+                    (Team.title_id == self.current_title_id) &
+                    (Team.team_sex == sex)
+                ).order_by(Team.r_sum.desc(), Team.team_name)
+            )
+            if not teams:
+                QMessageBox.information(
+                    self, "Нет данных",
+                    "В этом соревновании нет команд"
+                )
+                return
+
+            short_name = title.short_name_comp or title.name or "tour"
+            clean_name = re.sub(r'[\\/*?:"<>|]', "", str(short_name))[:50]
+            sex_mark = "M" if sex == "man" else "W"
+
+            pdf_dir = "table_pdf"
+            if not os.path.exists(pdf_dir):
+                os.makedirs(pdf_dir)
+            filename = os.path.join(
+                pdf_dir, f"{clean_name}_{sex_mark}_teams_list.pdf"
+            )
+
+            # ─── Компактные стили ───
+            cell_style = ParagraphStyle(
+                "Cell", fontName="DejaVuSerif",
+                fontSize=7.5, leading=7.5,
+            )
+            header_style = ParagraphStyle(
+                "H", fontName="DejaVuSerif-Bold",
+                fontSize=7, leading=8, alignment=TA_CENTER,
+            )
+            # Название команды + рейтинг в одной строке
+            team_line_style = ParagraphStyle(
+                "TL", fontName="DejaVuSerif-Bold",
+                fontSize=10, leading=11, alignment=TA_LEFT,
+                spaceBefore=2, spaceAfter=1,
+            )
+
+            title_style = ParagraphStyle(
+                "T", fontName="DejaVuSerif-Bold",
+                fontSize=13, leading=15,
+                alignment=TA_CENTER, spaceAfter=4,
+            )
+            sub_style = ParagraphStyle(
+                "S", fontName="DejaVuSerif",
+                fontSize=9, leading=11,
+                alignment=TA_CENTER, spaceAfter=8,
+            )
+
+            story = [
+                Paragraph("СПИСОК КОМАНД", title_style),
+                # Paragraph(escape(title.name or ""), sub_style),
+            ]
+
+            # ─── Колонки таблицы игроков ───
+            col_widths = [
+                0.7*cm,   # №
+                5.4*cm,   # ФИО
+                2.0*cm,   # Дата рожд.
+                1.6*cm,   # Разряд
+                1.4*cm,   # Рейтинг
+                2.8*cm,   # Город
+                4.8*cm,   # Тренер
+            ]
+
+            def _format_bday(d):
+                if not d:
+                    return ""
+                try:
+                    return d.strftime("%d.%m.%Y")
+                except Exception:
+                    return str(d)
+
+            def _split_fio(fio):
+                if not fio:
+                    return "", ""
+                parts = fio.strip().split()
+                if len(parts) == 1:
+                    return parts[0], ""
+                return parts[0], " ".join(parts[1:])
+
+            def _format_fio_cell(fio):
+                fam, name = _split_fio(fio)
+                if fam and name:
+                    return f"{fam}\n{name}"
+                return fam or name or ""
+
+            def _get_coaches_for_player(pl):
+                """Возвращает строку тренеров (может быть несколько, через запятую
+                или с переносом)."""
+                names = []
+                # 1) основной coach_id
+                coach_id = getattr(pl, 'coach_id', None)
+                if coach_id:
+                    try:
+                        c = Coach.get_or_none(Coach.id == coach_id)
+                        if c and c.coach:
+                            names.append(c.coach)
+                    except Exception:
+                        pass
+                # 2) если есть поле coach_name (доп.) — добавить
+                extra = getattr(pl, 'coach_name', None)
+                if extra:
+                    names.append(str(extra))
+                # 3) если в Player/Players_team есть связь — можно добавить
+                return ", ".join(names)
+
+            for team in teams:
+                # ─── Название + рейтинг + регион в ОДНОЙ строке ───
+                team_name = escape(team.team_name or "")
+                team_rank = team.r_sum or 0
+                # team_region = escape(team.region or "—")
+
+                team_header_text = (
+                    f"Команда: <b>{team_name}</b>"
+                    f"   <font color='#444444' size='8'>"
+                    f"| Рейтинг: <b>{team_rank}</b>"
+                    f"</font>"
+                )
+                story.append(Paragraph(team_header_text, team_line_style))
+
+                # ─── Игроки ───
+                players = list(
+                    Players_team.select()
+                    .where(Players_team.team_id == team.id)
+                    .order_by(Players_team.id)
+                )
+                if not players:
+                    players = []
+                    for i in range(1, 6):
+                        pl_id = getattr(team, f"id_pl{i}", None)
+                        if pl_id:
+                            pl = Player.get_or_none(Player.id == pl_id)
+                            if pl:
+                                players.append(pl)
+
+                # ─── Заголовок таблицы ───
+                header = [
+                    Paragraph("№", header_style),
+                    Paragraph("Фамилия Имя Отчество", header_style),
+                    Paragraph("Дата рожд.", header_style),
+                    Paragraph("Разряд", header_style),
+                    Paragraph("R", header_style),
+                    Paragraph("Город", header_style),
+                    Paragraph("Тренер", header_style),
+                ]
+
+                rows = [header]
+                for i, pl in enumerate(players, 1):
+                    fio = getattr(pl, 'fio', '') or getattr(pl, 'player', '') or ''
+                    bday = _format_bday(getattr(pl, 'bday', None))
+                    coaches = _get_coaches_for_player(pl)
+
+                    rows.append([
+                        str(i),
+                        Paragraph(_format_fio_cell(fio), cell_style),
+                        bday,
+                        getattr(pl, 'razryad', '') or '',
+                        str(getattr(pl, 'rank', 0) or 0),
+                        getattr(pl, 'city', '') or '',
+                        Paragraph(coaches or "", cell_style),   # ← Paragraph для переноса
+                    ])
+
+                t = Table(rows, colWidths=col_widths, repeatRows=1)
+                t.setStyle(TableStyle([
+                    ('FONTNAME', (0, 0), (-1, -1), 'DejaVuSerif'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.lightyellow),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+                    ('BOX', (0, 0), (-1, -1), 0.4, colors.darkblue),
+                    ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+                    ('ALIGN', (5, 1), (5, -1), 'LEFT'),
+                    ('ALIGN', (6, 1), (6, -1), 'LEFT'),
+                    # ─── Компактные отступы ───
+                    ('TOPPADDING', (0, 0), (-1, -1), 1),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+                ]))
+                story.append(t)
+
+                # ─── Тренер-представитель ───
+                coach_rep = (team.coach_team or "").strip() or "_______________________"
+                story.append(Spacer(1, 0.15*cm))
+                story.append(Paragraph(
+                    f"<font size='7.5'><b>Тренер-представитель:</b> "
+                    f"{escape(coach_rep)}</font>",
+                    cell_style
+                ))
+
+                # ─── Малый интервал до следующей команды ───
+                story.append(Spacer(1, 0.25*cm))
+
+            doc = SimpleDocTemplate(
+                filename, pagesize=A4,
+                topMargin=1.5*cm, bottomMargin=1.5*cm,
+                leftMargin=0.5*cm, rightMargin=0.5*cm,
+            )
+            doc.build(
+                story,
+                onFirstPage=self.func_zagolovok,
+                onLaterPages=self.func_zagolovok,
+            )
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Список команд сохранён:\n{filename}"
+            )
+
+            reply = QMessageBox.question(
+                self, "Открыть файл",
+                "Открыть созданный PDF?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if sys.platform == "win32":
+                    os.startfile(filename)
+                else:
+                    os.system(f'open "{filename}"')
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось создать PDF: {e}")
+
+    def edit_team(self):
+        """Редактирование выбранной команды — заполняет форму."""
+        if not hasattr(self, 'teams_table_view'):
+            return
+
+        # ─── Получаем выбранную строку ───
+        selection = self.teams_table_view.selectedIndexes()
+        if not selection:
+            QMessageBox.warning(self, "Ошибка",
+                                "Выберите команду для редактирования")
+            return
+
+        row = selection[0].row()
+        model = self.teams_table_view.model()
+        if not model:
+            return
+
+        # ─── Получаем id команды ───
+        team_id = None
+        try:
+            # 1) через модель — если есть метод get_id (как у players_model)
+            if hasattr(model, 'get_id'):
+                team_id = model.get_id(row)
+            # 2) через UserRole на ячейке (если сохраняли)
+            if not team_id:
+                item_idx = model.index(row, 0)
+                team_id = model.data(item_idx, Qt.UserRole)
+        except Exception as e:
+            print(f"edit_team: get team_id: {e}")
+
+        if not team_id:
+            # fallback — по названию команды
+            try:
+                team_name = model.data(model.index(row, 1))
+                team = Team.get_or_none(
+                    (Team.title_id == self.current_title_id) &
+                    (Team.team_name == team_name)
+                )
+                if team:
+                    team_id = team.id
+            except Exception:
+                pass
+
+        if not team_id:
+            QMessageBox.warning(self, "Ошибка",
+                                "Не удалось определить команду")
+            return
+
+        # ─── Загружаем команду ───
+        team = Team.get_or_none(Team.id == team_id)
+        if not team:
+            QMessageBox.warning(self, "Ошибка", "Команда не найдена в БД")
+            return
+
+        self.editing_team_id = team.id
+        self._update_team_save_button_text(True)   # ← NEW
+        # ─── Заполняем groupBox «Команда» ───
+        self.team_name_edit.setText(team.team_name or "")
+        self.team_coach_edit.setText(team.coach_team or "")
+
+        # Регион
+        if team.region:
+            idx = self.team_region_combo.findText(team.region)
+            if idx >= 0:
+                self.team_region_combo.setCurrentIndex(idx)
+            else:
+                self.team_region_combo.setCurrentText(team.region)
+
+        self.team_rank_sum_edit.setText(str(team.r_sum or 0))
+
+        # ─── Заполняем участников ───
+        self._fill_team_players_form(team.id)
+
+        # ─── Фокус на название ───
+        self.team_name_edit.setFocus()
+        self.team_name_edit.selectAll()
+
+
+    def _fill_team_players_form(self, team_id):
+        """Заполняет строки игроков команды из Players_team (или fallback)."""
+        # ─── Очищаем форму ───
+        while len(self.team_player_widgets) > 3:
+            w = self.team_player_widgets.pop()
+            # Удаляем виджеты строки из сетки
+            for key in ("num", "fio", "bday", "razryad", "rank", "city", "coach"):
+                widget = w.get(key)
+                if widget:
+                    try:
+                        self.team_members_grid.removeWidget(widget)
+                    except Exception:
+                        pass
+                    widget.setParent(None)
+                    widget.deleteLater()
+
+        for w in self.team_player_widgets:
+            w["fio"].clear()
+            w["bday"].clear()
+            w["rank"].setText("0")
+            w["city"].clear()
+            w["coach"].clear()
+            w["razryad"].setCurrentIndex(0)
+
+        # ─── Загружаем игроков ───
+        players = []
+        try:
+            players = list(
+                Players_team.select()
+                .where(Players_team.team_id == team_id)
+                .order_by(Players_team.id)
+            )
+        except Exception as e:
+            print(f"_fill_team_players_form: Players_team: {e}")
+
+        # Fallback — если Players_team пуст, берём из Team.id_pl1..5
+        if not players:
+            team = Team.get_or_none(Team.id == team_id)
+            if team:
+                for i in range(1, 6):
+                    pl_id = getattr(team, f"id_pl{i}", None)
+                    if pl_id:
+                        pl = Player.get_or_none(Player.id == pl_id)
+                        if pl:
+                            players.append(pl)
+
+        # ─── Добавляем строки (если игроков > 3) ───
+        while len(self.team_player_widgets) < len(players) and len(self.team_player_widgets) < 5:
+            self._add_team_player_row(len(self.team_player_widgets) + 1)
+
+        # ─── Заполняем строки ───
+        for i, pl in enumerate(players[:5]):
+            if i >= len(self.team_player_widgets):
+                break
+            w = self.team_player_widgets[i]
+
+            fio = getattr(pl, 'fio', '') or getattr(pl, 'player', '') or ''
+            w["fio"].setText(fio)
+
+            bday = getattr(pl, 'bday', None)
+            if bday:
+                try:
+                    w["bday"].setText(bday.strftime("%d.%m.%Y"))
+                except Exception:
+                    pass
+
+            w["rank"].setText(str(getattr(pl, 'rank', 0) or 0))
+            w["city"].setText(getattr(pl, 'city', '') or "")
+
+            # Разряд
+            razryad = getattr(pl, 'razryad', '') or 'б/р'
+            idx = w["razryad"].findText(razryad)
+            if idx >= 0:
+                w["razryad"].setCurrentIndex(idx)
+
+            # Тренер
+            coach_name = ""
+            coach_id = getattr(pl, 'coach_id', None)
+            if coach_id:
+                try:
+                    c = Coach.get_or_none(Coach.id == coach_id)
+                    if c:
+                        coach_name = c.coach or ""
+                except Exception:
+                    pass
+            if coach_name:
+                w["coach"].setText(coach_name)
+
+        self._update_team_player_count()
+    # ─── Пересчёт суммы рейтинга по 3-м максимумам ───
+        ranks = []
+        for w in self.team_player_widgets:
+            fio = w["fio"].text().strip()
+            if not fio:
+                continue
+            try:
+                r = int(w["rank"].text().strip() or "0")
+            except ValueError:
+                r = 0
+            ranks.append(r)
+
+        top3 = sorted(ranks, reverse=True)[:3]
+        self.team_rank_sum_edit.setText(str(sum(top3)))
+# ===========================
+    def _update_team_save_button_text(self, is_editing: bool):
+        self._team_save_is_editing = bool(is_editing)
+        try:
+            for i in range(self.dynamic_filters_layout.count()):
+                w = self.dynamic_filters_layout.itemAt(i).widget()
+                if not w or not isinstance(w, QPushButton):
+                    continue
+                t = w.text() or ""
+                if "Сохранить команду" in t or "Сохранить изменения" in t:
+                    w.setText(
+                        "💾 Сохранить изменения" if is_editing
+                        else "💾 Сохранить команду"
+                    )
+                    self.save_team_btn = w
+                    return
+        except Exception as e:
+            print(f"_update_team_save_button_text: {e}")
+
 class ClearDeletedDialog(QDialog):
     """
     Диалог очистки архива удалённых игроков.
@@ -40662,6 +42054,14 @@ class CoachAwardDialog(QDialog):
         return out
 
 def main():
+    # import sys
+    # import traceback
+
+    # def _excepthook(exc_type, exc_value, exc_tb):
+    #     print("\n=== UNCAUGHT EXCEPTION ===")
+    #     traceback.print_exception(exc_type, exc_value, exc_tb)
+
+    # sys.excepthook = _excepthook
     import traceback
     from PyQt5.QtWidgets import QApplication, QMessageBox
 
