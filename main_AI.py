@@ -322,13 +322,15 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(50, lambda: self.set_tab_height(self.current_tab_index))
 
     def load_teams_for_title(self):
-        """Загрузка команд для выбранного соревнования"""
         if not self.current_title_id:
             self.teams_table_view.setModel(None)
             return
-        
+
         try:
-            query = Team.select().where((Team.title_id == self.current_title_id) & (Team.team_sex == self.current_sex))
+            query = Team.select().where(
+                (Team.title_id == self.current_title_id) &
+                (Team.team_sex == self.current_sex)
+            )
             teams_data = []
             for team in query:
                 teams_data.append({
@@ -338,13 +340,24 @@ class MainWindow(QMainWindow):
                     'coach_team': team.coach_team or "",
                     'r_sum': team.r_sum or 0
                 })
-            
-            # Создаем простую модель для таблицы команд
-            # from PyQt5.QtCore import QStringListModel
-            # Здесь нужно использовать вашу модель для команд
+
             self.teams_model.setData(teams_data)
             self.teams_table_view.setModel(self.teams_model)
-            
+
+            # ─── NEW: ширина колонок по содержимому ───
+            try:
+                hdr = self.teams_table_view.horizontalHeader()
+                for i in range(self.teams_model.columnCount()):
+                    hdr.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+                # последняя колонка — растягивается (опционально)
+                if self.teams_model.columnCount() > 0:
+                    hdr.setSectionResizeMode(
+                        self.teams_model.columnCount() - 1,
+                        QHeaderView.Stretch
+                    )
+            except Exception as e:
+                print(f"load_teams_for_title: resize: {e}")
+
         except Exception as e:
             print(f"Ошибка загрузки команд: {e}")
 
@@ -1095,6 +1108,11 @@ class MainWindow(QMainWindow):
         """)
         self.teams_table_view.verticalHeader().setDefaultSectionSize(22)
         self.teams_table_view.setModel(self.teams_model)
+        self.teams_table_view.doubleClicked.connect(self._on_team_double_clicked)
+        # ─── Ширина колонок по содержимому ───
+        hdr = self.teams_table_view.horizontalHeader()
+        for i in range(self.teams_table_view.model().columnCount()):
+            hdr.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         # Таблица пар
         self.doubles_table_view = QTableView()
         self.doubles_table_view.setSelectionBehavior(QTableView.SelectRows)
@@ -6272,9 +6290,80 @@ class MainWindow(QMainWindow):
         self._update_team_player_count()
         return tab_widget
     
+    def _edit_team_by_id(self, team):
+        """Заполняет форму команды из объекта Team и переводит в режим редактирования."""
+        try:
+            self.editing_team_id = team.id
+
+            # ─── groupBox «Команда» ───
+            self.team_name_edit.setText(team.team_name or "")
+            self.team_coach_edit.setText(team.coach_team or "")
+
+            if team.region:
+                idx = self.team_region_combo.findText(team.region)
+                if idx >= 0:
+                    self.team_region_combo.setCurrentIndex(idx)
+                else:
+                    self.team_region_combo.setCurrentText(team.region)
+
+            self.team_rank_sum_edit.setText(str(team.r_sum or 0))
+
+            # ─── Участники ───
+            self._fill_team_players_form(team.id)
+
+            # ─── Кнопка «Сохранить команду» → «Сохранить изменения» ───
+            self._update_team_save_button_text(True)
+
+            self.team_name_edit.setFocus()
+            self.team_name_edit.selectAll()
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.warning(self, "Ошибка",
+                                f"Не удалось загрузить команду: {e}")
+
     def _on_team_double_clicked(self, index):
-        """Двойной клик по строке таблицы команд — редактирование."""
-        self.edit_team()
+        """Двойной клик по строке таблицы команд — редактирование команды."""
+        if not index.isValid():
+            return
+
+        row = index.row()
+        model = self.teams_table_view.model()
+        if not model:
+            return
+
+        # ─── Получаем team_id ───
+        team_id = None
+        try:
+            if hasattr(model, 'get_id'):
+                team_id = model.get_id(row)
+            if not team_id:
+                team_id = model.data(model.index(row, 0), Qt.UserRole)
+        except Exception as e:
+            print(f"_on_team_double_clicked: get_id: {e}")
+
+        if not team_id:
+            # fallback по названию
+            try:
+                team_name = model.data(model.index(row, 1))
+                team = Team.get_or_none(
+                    (Team.title_id == self.current_title_id) &
+                    (Team.team_name == team_name)
+                )
+                if team:
+                    team_id = team.id
+            except Exception:
+                pass
+
+        if not team_id:
+            return
+
+        team = Team.get_or_none(Team.id == team_id)
+        if not team:
+            return
+
+        self._edit_team_by_id(team)
 
     def on_team_search_changed(self, text):
         """Поиск игроков в рейтинге по первым буквам фамилии."""
@@ -6661,7 +6750,13 @@ class MainWindow(QMainWindow):
 
             # ─── Обновляем сумму рейтинга в форме ───
             self.team_rank_sum_edit.setText(str(total_rank))
-
+            # записывает сумму в таблицу
+            Team.update(
+                team_name=team_name,
+                region=region,
+                coach_team=coach_team,             
+                r_sum=total_rank
+                ).where(Team.id == team.id).execute()
             # ─── Обновляем таблицу команд ───
             self.load_teams_for_title()
 # ==================================
@@ -6673,7 +6768,6 @@ class MainWindow(QMainWindow):
                 f"{'обновлена' if was_editing else 'сохранена'}.\n"
                 f"Игроков: {len(player_ids)}"
             )
-
             # ─── Сброс режима редактирования ───
             if hasattr(self, 'editing_team_id'):
                 self.editing_team_id = None
@@ -37662,16 +37756,89 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Ошибка",
                                 f"Не удалось создать PDF: {e}")
 
-    def edit_team(self):
-        """Редактирование выбранной команды — заполняет форму."""
-        if not hasattr(self, 'teams_table_view'):
-            return
+    # def edit_team(self):
+    #     """Редактирование выбранной команды — заполняет форму."""
+    #     if not hasattr(self, 'teams_table_view'):
+    #         return
 
-        # ─── Получаем выбранную строку ───
+    #     # ─── Получаем выбранную строку ───
+    #     selection = self.teams_table_view.selectedIndexes()
+    #     if not selection:
+    #         QMessageBox.warning(self, "Ошибка",
+    #                             "Выберите команду для редактирования")
+    #         return
+
+    #     row = selection[0].row()
+    #     model = self.teams_table_view.model()
+    #     if not model:
+    #         return
+
+    #     # ─── Получаем id команды ───
+    #     team_id = None
+    #     try:
+    #         # 1) через модель — если есть метод get_id (как у players_model)
+    #         if hasattr(model, 'get_id'):
+    #             team_id = model.get_id(row)
+    #         # 2) через UserRole на ячейке (если сохраняли)
+    #         if not team_id:
+    #             item_idx = model.index(row, 0)
+    #             team_id = model.data(item_idx, Qt.UserRole)
+    #     except Exception as e:
+    #         print(f"edit_team: get team_id: {e}")
+
+    #     if not team_id:
+    #         # fallback — по названию команды
+    #         try:
+    #             team_name = model.data(model.index(row, 1))
+    #             team = Team.get_or_none(
+    #                 (Team.title_id == self.current_title_id) &
+    #                 (Team.team_name == team_name)
+    #             )
+    #             if team:
+    #                 team_id = team.id
+    #         except Exception:
+    #             pass
+
+    #     if not team_id:
+    #         QMessageBox.warning(self, "Ошибка",
+    #                             "Не удалось определить команду")
+    #         return
+
+    #     # ─── Загружаем команду ───
+    #     team = Team.get_or_none(Team.id == team_id)
+    #     if not team:
+    #         QMessageBox.warning(self, "Ошибка", "Команда не найдена в БД")
+    #         return
+
+    #     self.editing_team_id = team.id
+    #     self._update_team_save_button_text(True)   # ← NEW
+    #     # ─── Заполняем groupBox «Команда» ───
+    #     self.team_name_edit.setText(team.team_name or "")
+    #     self.team_coach_edit.setText(team.coach_team or "")
+
+    #     # Регион
+    #     if team.region:
+    #         idx = self.team_region_combo.findText(team.region)
+    #         if idx >= 0:
+    #             self.team_region_combo.setCurrentIndex(idx)
+    #         else:
+    #             self.team_region_combo.setCurrentText(team.region)
+
+    #     self.team_rank_sum_edit.setText(str(team.r_sum or 0))
+
+    #     # ─── Заполняем участников ───
+    #     self._fill_team_players_form(team.id)
+    #     # обновляет сумму R в таблицу
+    #     Team.update(r_sum=team.r_sum).where(Team.id == team_id).execute()
+    #     # ─── Фокус на название ───
+    #     self.team_name_edit.setFocus()
+    #     self.team_name_edit.selectAll()
+
+    def edit_team(self):
+        """Редактирование выделенной команды — заполняет форму."""
         selection = self.teams_table_view.selectedIndexes()
         if not selection:
-            QMessageBox.warning(self, "Ошибка",
-                                "Выберите команду для редактирования")
+            QMessageBox.warning(self, "Ошибка", "Выберите команду")
             return
 
         row = selection[0].row()
@@ -37679,21 +37846,16 @@ class MainWindow(QMainWindow):
         if not model:
             return
 
-        # ─── Получаем id команды ───
         team_id = None
         try:
-            # 1) через модель — если есть метод get_id (как у players_model)
             if hasattr(model, 'get_id'):
                 team_id = model.get_id(row)
-            # 2) через UserRole на ячейке (если сохраняли)
             if not team_id:
-                item_idx = model.index(row, 0)
-                team_id = model.data(item_idx, Qt.UserRole)
-        except Exception as e:
-            print(f"edit_team: get team_id: {e}")
+                team_id = model.data(model.index(row, 0), Qt.UserRole)
+        except Exception:
+            pass
 
         if not team_id:
-            # fallback — по названию команды
             try:
                 team_name = model.data(model.index(row, 1))
                 team = Team.get_or_none(
@@ -37706,39 +37868,14 @@ class MainWindow(QMainWindow):
                 pass
 
         if not team_id:
-            QMessageBox.warning(self, "Ошибка",
-                                "Не удалось определить команду")
+            QMessageBox.warning(self, "Ошибка", "Команда не найдена")
             return
 
-        # ─── Загружаем команду ───
         team = Team.get_or_none(Team.id == team_id)
         if not team:
-            QMessageBox.warning(self, "Ошибка", "Команда не найдена в БД")
             return
 
-        self.editing_team_id = team.id
-        self._update_team_save_button_text(True)   # ← NEW
-        # ─── Заполняем groupBox «Команда» ───
-        self.team_name_edit.setText(team.team_name or "")
-        self.team_coach_edit.setText(team.coach_team or "")
-
-        # Регион
-        if team.region:
-            idx = self.team_region_combo.findText(team.region)
-            if idx >= 0:
-                self.team_region_combo.setCurrentIndex(idx)
-            else:
-                self.team_region_combo.setCurrentText(team.region)
-
-        self.team_rank_sum_edit.setText(str(team.r_sum or 0))
-
-        # ─── Заполняем участников ───
-        self._fill_team_players_form(team.id)
-
-        # ─── Фокус на название ───
-        self.team_name_edit.setFocus()
-        self.team_name_edit.selectAll()
-
+        self._edit_team_by_id(team)
 
     def _fill_team_players_form(self, team_id):
         """Заполняет строки игроков команды из Players_team (или fallback)."""
@@ -37861,6 +37998,105 @@ class MainWindow(QMainWindow):
                     return
         except Exception as e:
             print(f"_update_team_save_button_text: {e}")
+
+    def delete_team(self):
+        """Удаляет выделенную в таблице команду и её игроков (Players_team)."""
+        if not hasattr(self, 'teams_table_view'):
+            return
+
+        # ─── Получаем выделенную строку ───
+        selection = self.teams_table_view.selectedIndexes()
+        if not selection:
+            QMessageBox.warning(self, "Ошибка",
+                                "Выберите команду для удаления")
+            return
+
+        row = selection[0].row()
+        model = self.teams_table_view.model()
+        if not model:
+            return
+
+        # ─── Получаем team_id ───
+        team_id = None
+        try:
+            if hasattr(model, 'get_id'):
+                team_id = model.get_id(row)
+            if not team_id:
+                item_idx = model.index(row, 0)
+                team_id = model.data(item_idx, Qt.UserRole)
+        except Exception as e:
+            print(f"delete_team: get team_id: {e}")
+
+        if not team_id:
+            # fallback по названию
+            try:
+                team_name = model.data(model.index(row, 1))
+                team = Team.get_or_none(
+                    (Team.title_id == self.current_title_id) &
+                    (Team.team_name == team_name)
+                )
+                if team:
+                    team_id = team.id
+            except Exception:
+                pass
+
+        if not team_id:
+            QMessageBox.warning(self, "Ошибка",
+                                "Не удалось определить команду")
+            return
+
+        team = Team.get_or_none(Team.id == team_id)
+        if not team:
+            QMessageBox.warning(self, "Ошибка", "Команда не найдена в БД")
+            return
+
+        # ─── Подтверждение ───
+        players_count = Players_team.select().where(
+            Players_team.team_id == team.id
+        ).count()
+
+        reply = QMessageBox.question(
+            self, "Удалить команду",
+            f"Удалить команду «{team.team_name}»?\n\n"
+            f"Игроков в команде: {players_count}\n"
+            f"Действие необратимо.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            with db.atomic():
+                # ─── Удаляем игроков команды ───
+                Players_team.delete().where(
+                    Players_team.team_id == team.id
+                ).execute()
+
+                # ─── Удаляем команду ───
+                team.delete_instance()
+
+            # ─── Обновляем таблицу ───
+            self.load_teams_for_title()
+
+            QMessageBox.information(
+                self, "Успех",
+                f"Команда «{team.team_name}» удалена"
+            )
+
+            # Если форма была в режиме редактирования этой команды — сбрасываем
+            if getattr(self, 'editing_team_id', None) == team_id:
+                self.editing_team_id = None
+                try:
+                    self._update_team_save_button_text(False)
+                except Exception:
+                    pass
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Ошибка",
+                                f"Не удалось удалить команду: {e}")
 
 class ClearDeletedDialog(QDialog):
     """
